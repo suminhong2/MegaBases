@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <form onsubmit="search(event)">
+    <label for="q">Search <span class="hint">an oligo #, name or gene, or paste part of a sequence (6+ bases, either strand)</span></label>
+    <div class="inline">
+      <input id="q" autofocus placeholder="unc-54, oREC12, or ATGTCTGCCAACC">
+      <button type="submit" class="primary">Find</button>
+    </div>
+  </form>
+  <div id="results" style="margin-top:12px"></div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    function search(e) {
+      e.preventDefault();
+      const q = $('q').value.trim();
+      if (!q) return;
+      $('results').innerHTML = '<p class="hint">Searching...</p>';
+      google.script.run
+        .withSuccessHandler(rows => {
+          if (!rows.length) { $('results').innerHTML = '<p>Nothing found.</p>'; return; }
+          let html = '<p class="hint">' + rows.length + ' found' + (rows.length === 200 ? ' (first 200)' : '') + '</p>' +
+            '<table><tr><th></th><th>Oligo</th><th>Name / gene</th><th>Sequence</th><th>Tm</th><th>Box</th><th>Match</th></tr>';
+          rows.forEach(r => {
+            html += '<tr><td><button type="button" onclick="google.script.run.goToRow(' + r.row + ')">Go to</button></td>' +
+              '<td><b>' + esc(r.id) + '</b></td><td>' + esc(r.name) + (r.target ? '<br><span class="hint">' + esc(r.target) + '</span>' : '') +
+              '</td><td class="seq">' + esc(r.sequence) + '</td><td>' + esc(r.tm) + '</td><td>' + esc(r.box) +
+              '</td><td class="hint">' + esc(r.match) + '</td></tr>';
+          });
+          $('results').innerHTML = html + '</table>';
+        })
+        .withFailureHandler(err => { $('results').innerHTML = '<p class="bad">' + esc(err.message || err) + '</p>'; })
+        .findOligos(q);
+    }
+  </script>
+</body>
+</html>

@@ -11,7 +11,7 @@
       <select id="type" name="type">
         <option>Strain</option>
         <option disabled>Plasmid (coming soon)</option>
-        <option disabled>Oligo (coming soon)</option>
+        <option>Oligo</option>
         <option>Supplies / other</option>
       </select>
     </div>
@@ -39,6 +39,41 @@
           <input id="geno" name="geno" placeholder="Filled in by Check">
         </div>
         <div class="full hint" id="strainStatus">Press Check to see if it's already in our collection and on the CGC.</div>
+      </div>
+    </div>
+
+    <!-- Oligo: checked against the oligo collection -->
+    <div class="full panel" id="oligoPanel" hidden>
+      <div class="grid">
+        <div class="full">
+          <label for="sequence">Sequence 5'→3'</label>
+          <div class="inline">
+            <input id="sequence" name="sequence" style="font-family:monospace" placeholder="ATGTCTGCCAACCAAACAAG">
+            <button type="button" id="checkO" onclick="checkOligo()">Check</button>
+          </div>
+        </div>
+        <div>
+          <label for="oligoName">Oligo name</label>
+          <input id="oligoName" name="oligoName" placeholder="unc-54_F">
+        </div>
+        <div>
+          <label for="oligoVendor">Vendor</label>
+          <input id="oligoVendor" name="oligoVendor">
+        </div>
+        <div>
+          <label for="scale">Scale</label>
+          <select id="scale" name="scale">
+            <option>25 nmol</option><option>100 nmol</option><option>250 nmol</option><option>1 µmol</option>
+          </select>
+        </div>
+        <div>
+          <label for="purification">Purification</label>
+          <select id="purification" name="purification">
+            <option>Standard desalting</option><option>HPLC</option><option>PAGE</option>
+          </select>
+        </div>
+        <input type="hidden" id="oligoId" name="oligoId">
+        <div class="full hint" id="oligoStatus">Press Check to see if we already have it. To give it a number in the oligo collection, use Add oligos in the oligo sheet instead; it can send the order here for you.</div>
       </div>
     </div>
 
@@ -116,6 +151,9 @@
         info.vendors.forEach(v => { const o = document.createElement('option'); o.value = v; $('vendors').appendChild(o); });
         if (!$('email').value) $('email').value = info.email;
         try { if (!$('email').value) $('email').value = localStorage.getItem('orderEmail') || ''; } catch (e) {}
+        $('oligoVendor').value = info.oligoVendor || '';
+        if (!info.oligoSheet) $('oligoStatus').textContent =
+          'The oligo collection is not connected yet (oligoSheetUrl in Code.gs), so the sequence is not checked.';
         if (!info.strainSheet) $('strainStatus').textContent =
           'The strain collection is not connected yet (strainSheetUrl in Code.gs), so only the CGC is checked.';
       })
@@ -123,14 +161,17 @@
       .getFormInfo();
 
     function onTypeChange() {
-      const strain = $('type').value === 'Strain';
-      $('strainPanel').hidden = !strain;
-      $('suppliesPanel').hidden = strain;
-      $('strain').required = strain;
-      $('item').required = !strain;
+      const type = $('type').value;
+      $('strainPanel').hidden = type !== 'Strain';
+      $('oligoPanel').hidden = type !== 'Oligo';
+      $('suppliesPanel').hidden = type === 'Strain' || type === 'Oligo';
+      $('strain').required = type === 'Strain';
+      $('sequence').required = type === 'Oligo';
+      $('item').required = !$('suppliesPanel').hidden;
     }
     $('type').addEventListener('change', onTypeChange);
     onTypeChange();
+    $('sequence').addEventListener('input', () => { $('oligoId').value = ''; });
 
     function checkStrain() {
       const name = $('strain').value.trim();
@@ -163,6 +204,33 @@
         })
         .withFailureHandler(err => { $('check').disabled = false; status.textContent = err.message || err; })
         .checkStrain(name);
+    }
+
+    function checkOligo() {
+      const status = $('oligoStatus');
+      $('checkO').disabled = true;
+      $('oligoId').value = '';
+      status.textContent = 'Checking the oligo collection...';
+      google.script.run
+        .withSuccessHandler(res => {
+          $('checkO').disabled = false;
+          $('sequence').value = res.sequence;
+          const lines = [res.length + ' nt.'];
+          if (res.found.length) {
+            const o = res.found[0];
+            lines.push('Already in our collection: ' + res.found.map(f => f.id + (f.name ? ' (' + f.name + ')' : '') +
+              (f.reverse ? ', reverse complement' : '') + (f.box ? ', ' + f.box : '')).join('; ') +
+              '. You may not need to order it. If you still do, it will be linked to ' + o.id + '.');
+            $('oligoId').value = o.id;
+            if (!$('oligoName').value) $('oligoName').value = o.name || o.id;
+          } else if (!res.note) {
+            lines.push('Not in our collection yet.');
+          }
+          if (res.note) lines.push(res.note);
+          status.textContent = lines.join(' ');
+        })
+        .withFailureHandler(err => { $('checkO').disabled = false; status.textContent = err.message || err; })
+        .checkOligo($('sequence').value);
     }
 
     function updateTotal() {

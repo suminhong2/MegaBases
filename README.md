@@ -9,7 +9,7 @@ Each database comes in a **Google Sheets** version (Apps Script) and, where avai
 | Strain collection | [google-apps-script/strain-collection](google-apps-script/strain-collection) | [microsoft-office-scripts/strain-collection](microsoft-office-scripts/strain-collection) |
 | Ordering | [google-apps-script/ordering](google-apps-script/ordering) | not yet |
 | Plasmid collection | planned | planned |
-| Oligo collection | planned | planned |
+| Oligo collection | [google-apps-script/oligo-collection](google-apps-script/oligo-collection) | planned |
 
 ## Strain collection
 - New strains get the next lab number (e.g. REC1, REC2) and, by strain type, the next allele or
@@ -24,6 +24,14 @@ Each database comes in a **Google Sheets** version (Apps Script) and, where avai
 ## Ordering
 Request form, emails to the people who place orders, an email back to the requester when the order
 is placed or arrives, and an Analysis tab with spend per grant, the total, and how often things are ordered.
-Strain orders are checked against the strain collection.
+Strain orders are checked against the strain collection, oligo orders against the oligo collection.
+
+## Oligo collection
+- Oligos get the next lab number (e.g. oREC1, oREC2), with length, GC % and Tm worked out
+  (nearest-neighbor, same as Primer3 / Primer-BLAST).
+- Paste many at once (name + sequence per line), with a warning when the same sequence, or its
+  reverse complement, is already in the collection.
+- Search by name, gene or any piece of sequence on either strand.
+- Send new or selected oligos to the ordering sheet, with one email listing every sequence.
 
 See the README in each folder for setup steps.

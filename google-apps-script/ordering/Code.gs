@@ -14,15 +14,17 @@ const CONFIG = {
   monthsInAnalysis: 12,           // how many recent months "Orders per month" shows
 
   // Your other MegaBases sheets. Paste each one's whole address from the browser bar.
-  // Strain orders check the strain collection; plasmid and oligo are left blank for now.
+  // Strain orders check the strain collection, oligo orders the oligo collection.
+  // Plasmid is left blank for now.
   strainSheetUrl: 'PASTE_YOUR_STRAIN_SHEET_URL_HERE',
   plasmidSheetUrl: '',            // not built yet
-  oligoSheetUrl: '',              // not built yet
+  oligoSheetUrl: 'PASTE_YOUR_OLIGO_SHEET_URL_HERE',
+  oligoVendor: 'IDT',
 };
 
-// What kind of order. Plasmid and Oligo are switched off in the form until those sheets exist.
+// What kind of order. Plasmid is switched off in the form until that sheet exists.
 const ORDER_TYPES = ['Strain', 'Plasmid', 'Oligo', 'Supplies / other'];
-const TYPES_READY = ['Strain', 'Supplies / other'];
+const TYPES_READY = ['Strain', 'Oligo', 'Supplies / other'];
 
 // Columns of the Orders tab, in order. The script finds columns by these names.
 const COLS = [
@@ -169,6 +171,8 @@ function getFormInfo() {
   return {
     types: ORDER_TYPES.map(t => ({ name: t, ready: TYPES_READY.indexOf(t) !== -1 })),
     strainSheet: !!strainSheetUrl(),
+    oligoSheet: !!oligoSheetUrl(),
+    oligoVendor: CONFIG.oligoVendor,
     grants: getGrants().map(g => g.name),
     email: Session.getActiveUser().getEmail() || '',
     vendors: Array.from(new Set(readOrders().map(o => String(o['Vendor']).trim()).filter(v => v))).sort(),
@@ -213,6 +217,20 @@ function submitOrder(data) {
     if (!data.link) data.link = strainOrderUrl(data.vendor, strain);
     const url = strainSheetUrl();
     if (url) linked = '=HYPERLINK("' + url + '","Strain ' + strain + '")';
+  }
+  if (type === 'Oligo') {
+    const seq = cleanSequence(data.sequence);
+    if (!seq) throw new Error('Paste the oligo sequence (5\'→3\', A C G T or IUPAC letters).');
+    const oligoName = String(data.oligoName || '').trim();
+    const extra = [seq.length + ' nt', data.scale, /desalt/i.test(data.purification || '') ? '' : data.purification]
+      .filter(x => x).join(', ');
+    data.item = 'Oligo ' + (oligoName || seq.slice(0, 12) + '...') + ' (' + extra + ')';
+    data.catalog = String(data.oligoId || oligoName);
+    data.vendor = String(data.oligoVendor || '').trim() || CONFIG.oligoVendor;
+    data.link = '';
+    data.notes = seq + (data.notes ? ' | ' + String(data.notes).trim() : '');
+    const url = oligoSheetUrl();
+    if (url && data.oligoId) linked = '=HYPERLINK("' + url + '","Oligo ' + String(data.oligoId).replace(/"/g, '') + '")';
   }
   const item = String(data.item || '').trim();
   const name = String(data.name || '').trim();
@@ -288,6 +306,61 @@ function checkStrain(strainName) {
     out.note = 'The strain collection is not connected (strainSheetUrl in Code.gs).';
   }
   try { out.cgc = lookupCgcStrain(name); } catch (e) { console.log('CGC lookup failed: ' + e); }
+  return out;
+}
+
+////////////////////////////////////////////////////////////////////////////
+//            Oligo orders: check the oligo collection for the sequence   //
+////////////////////////////////////////////////////////////////////////////
+function oligoSheetUrl() {
+  const url = String(CONFIG.oligoSheetUrl || '').trim();
+  return !url || /PASTE_YOUR/.test(url) ? '' : url;
+}
+
+const COMPLEMENT = { A: 'T', C: 'G', G: 'C', T: 'A', U: 'A', R: 'Y', Y: 'R', S: 'S', W: 'W',
+                     K: 'M', M: 'K', B: 'V', D: 'H', H: 'D', V: 'B', N: 'N' };
+
+// "5'- atg cgt -3'" -> "ATGCGT". Returns '' when there is anything other than IUPAC letters.
+function cleanSequence(text) {
+  const s = String(text || '').toUpperCase()
+    .replace(/^\s*5['′’]?\s*-?/, '').replace(/-?\s*3['′’]?\s*$/, '')
+    .replace(/[\s\d-]/g, '');
+  return /^[ACGTURYSWKMBDHVN]+$/.test(s) ? s : '';
+}
+
+function reverseComplement(seq) {
+  return seq.split('').reverse().map(b => COMPLEMENT[b] || 'N').join('');
+}
+
+// Called by the form's "Check" button: is this sequence (or its reverse complement) already
+// in the oligo collection? Then you may not need to order it.
+function checkOligo(sequence) {
+  const seq = cleanSequence(sequence);
+  if (!seq) throw new Error('Paste a DNA sequence first (A C G T, or IUPAC letters like N).');
+  const out = { sequence: seq, length: seq.length, found: [], note: '' };
+  const url = oligoSheetUrl();
+  if (!url) {
+    out.note = 'The oligo collection is not connected (oligoSheetUrl in Code.gs).';
+    return out;
+  }
+  try {
+    const book = /^https?:/.test(url) ? SpreadsheetApp.openByUrl(url) : SpreadsheetApp.openById(url);
+    const sheet = book.getSheetByName('Oligos');
+    const values = sheet.getRange(1, 1, sheet.getLastRow(), Math.max(sheet.getLastColumn(), 1)).getDisplayValues();
+    const h = values.findIndex(r => r[0].trim() === 'Oligo #');
+    if (h === -1) throw new Error('no "Oligo #" column');
+    const col = name => values[h].findIndex(c => c.trim().indexOf(name) === 0);
+    const cSeq = col('Sequence'), cName = col('Name'), cBox = col('Box location');
+    const rc = reverseComplement(seq);
+    values.slice(h + 1).forEach(r => {
+      const s = cleanSequence(r[cSeq]);
+      if (s && (s === seq || s === rc)) {
+        out.found.push({ id: r[0].trim(), name: cName === -1 ? '' : r[cName], box: cBox === -1 ? '' : r[cBox], reverse: s !== seq });
+      }
+    });
+  } catch (e) {
+    out.note = 'Could not read the oligo collection: ' + e.message;
+  }
   return out;
 }
 

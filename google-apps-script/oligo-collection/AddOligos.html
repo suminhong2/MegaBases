@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <form id="form" class="grid" onsubmit="submitForm(event)">
+    <div class="full">
+      <label for="lines">Oligos <span class="hint">one per line: name, then sequence 5'→3' (tab, comma or space between). Paste straight from Excel or a primer design tool.</span></label>
+      <textarea id="lines" name="lines" class="seq" required placeholder="unc-54_F	ATGTCTGCCAACCAAACAAG&#10;unc-54_R	TTAGAGACGTTCGACCTTGG"></textarea>
+    </div>
+    <div class="full">
+      <button type="button" onclick="preview()">Preview</button>
+      <span class="hint" id="previewNote">Shows the numbers they will get, length, GC %, Tm, and any that are already in the collection.</span>
+      <div id="preview"></div>
+    </div>
+    <div>
+      <label for="target">Gene / target</label>
+      <input id="target" name="target" placeholder="unc-54">
+    </div>
+    <div>
+      <label for="purpose">Purpose</label>
+      <input id="purpose" name="purpose" placeholder="Genotyping e1301, CRISPR repair template...">
+    </div>
+    <div>
+      <label for="author">Designed by</label>
+      <input id="author" name="author" required>
+    </div>
+    <div>
+      <label for="location">Box location <span class="hint">(optional, fill in when it arrives)</span></label>
+      <input id="location" name="location" placeholder="Oligo box 3">
+    </div>
+    <div>
+      <label for="mods">Modifications <span class="hint">(optional)</span></label>
+      <input id="mods" name="mods" placeholder="5' phosphate, 3' FAM...">
+    </div>
+    <div>
+      <label for="notes">Notes</label>
+      <input id="notes" name="notes">
+    </div>
+    <div class="full">
+      <label class="check"><input type="checkbox" id="allowSame" name="allowSame"> Add them anyway if the same sequence is already in the collection</label>
+    </div>
+
+    <div class="full panel">
+      <label class="check"><input type="checkbox" id="order" name="order"> Also ask for them to be ordered (adds them to the order sheet and emails the people who order)</label>
+      <div class="grid" id="orderPanel" hidden style="margin-top:10px">
+        <div>
+          <label for="vendor">Vendor</label>
+          <input id="vendor" name="vendor">
+        </div>
+        <div>
+          <label for="grant">Grant to charge</label>
+          <select id="grant" name="grant"><option value="">Loading...</option></select>
+        </div>
+        <div>
+          <label for="scale">Scale</label>
+          <select id="scale" name="scale"></select>
+        </div>
+        <div>
+          <label for="purification">Purification</label>
+          <select id="purification" name="purification"></select>
+        </div>
+        <div>
+          <label for="requester">Your name</label>
+          <input id="requester" name="requester">
+        </div>
+        <div>
+          <label for="email">Your email <span class="hint">(you hear back when it's ordered)</span></label>
+          <input id="email" name="email" type="email">
+        </div>
+        <div class="full hint" id="orderNote"></div>
+      </div>
+    </div>
+
+    <div class="full buttons">
+      <button type="button" onclick="google.script.host.close()">Cancel</button>
+      <button type="submit" class="primary" id="submit">Add oligos</button>
+    </div>
+    <div class="full" id="error"></div>
+  </form>
+
+  <script>
+    const config = <?!= config ?>;
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    try {
+      $('author').value = localStorage.getItem('oligoAuthor') || '';
+      $('requester').value = localStorage.getItem('orderName') || '';
+      $('email').value = localStorage.getItem('orderEmail') || '';
+    } catch (e) {}
+    $('vendor').value = config.vendor;
+    config.scales.forEach(s => $('scale').add(new Option(s, s)));
+    config.purifications.forEach(s => $('purification').add(new Option(s, s)));
+
+    let orderInfoLoaded = false;
+    $('order').addEventListener('change', () => {
+      const on = $('order').checked;
+      $('orderPanel').hidden = !on;
+      $('requester').required = on;
+      $('email').required = on;
+      $('submit').textContent = on ? 'Add and order' : 'Add oligos';
+      if (on && !orderInfoLoaded) loadOrderInfo();
+    });
+
+    function loadOrderInfo() {
+      if (!config.orderSheet) {
+        $('orderNote').textContent = 'The order sheet is not connected yet: paste its address into orderSheetUrl in Code.gs.';
+        return;
+      }
+      google.script.run
+        .withSuccessHandler(info => {
+          orderInfoLoaded = true;
+          const sel = $('grant');
+          sel.innerHTML = '';
+          sel.add(new Option('Choose a grant', ''));
+          info.grants.forEach(g => sel.add(new Option(g, g)));
+          sel.add(new Option('Not sure', 'Not sure'));
+          if (!$('email').value) $('email').value = info.email;
+        })
+        .withFailureHandler(err => { $('orderNote').textContent = err.message || err; })
+        .getOrderFormInfo();
+    }
+
+    function preview() {
+      $('preview').innerHTML = '<p class="hint">Checking...</p>';
+      google.script.run
+        .withSuccessHandler(rows => {
+          if (!rows.length) { $('preview').innerHTML = '<p class="hint">Paste at least one sequence.</p>'; return; }
+          let html = '<table><tr><th>Will be</th><th>Name</th><th>Sequence</th><th>nt</th><th>GC %</th><th>Tm</th></tr>';
+          rows.forEach(r => {
+            if (r.error) { html += '<tr><td colspan="6" class="bad">' + esc(r.error) + '</td></tr>'; return; }
+            html += '<tr><td><b>' + esc(r.id) + '</b></td><td>' + esc(r.name) + '</td><td class="seq">' + esc(r.sequence) +
+              '</td><td>' + r.length + '</td><td>' + r.gc + '</td><td>' + (r.tm === '' ? '-' : r.tm) + '</td></tr>';
+            if (r.same.length) html += '<tr><td></td><td colspan="5" class="warn">Same sequence as ' +
+              r.same.map(s => esc(s.id) + (s.name ? ' (' + esc(s.name) + ')' : '') + (s.reverse ? ', reverse complement' : '')).join(', ') + '</td></tr>';
+          });
+          $('preview').innerHTML = html + '</table>';
+        })
+        .withFailureHandler(err => { $('preview').innerHTML = '<p class="bad">' + esc(err.message || err) + '</p>'; })
+        .previewOligos({ lines: $('lines').value });
+    }
+
+    function submitForm(e) {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData($('form')).entries());
+      data.order = $('order').checked;
+      data.allowSame = $('allowSame').checked;
+      try {
+        localStorage.setItem('oligoAuthor', data.author);
+        if (data.order) { localStorage.setItem('orderName', data.requester); localStorage.setItem('orderEmail', data.email); }
+      } catch (err) {}
+      const btn = $('submit');
+      const label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+      $('error').textContent = '';
+      google.script.run
+        .withSuccessHandler(() => google.script.host.close())
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.textContent = label;
+          $('error').textContent = err.message || err;
+        })
+        .addOligos(data);
+    }
+  </script>
+</body>
+</html>

@@ -17,8 +17,8 @@ selected strain, order a strain, set who gets request emails, sort newest / olde
 ## Ordering (`ordering/`)
 1. Make a **separate** Google Sheet, open **Extensions → Apps Script**.
 2. Paste [`ordering/Code.gs`](ordering/Code.gs), and add the HTML files `OrderForm` and `Styles`.
-3. At the top of `Code.gs`, set `labName` and `strainSheetUrl` (your strain collection's address).
-   Leave `plasmidSheetUrl` and `oligoSheetUrl` empty for now.
+3. At the top of `Code.gs`, set `labName`, `strainSheetUrl` (your strain collection's address) and
+   `oligoSheetUrl` (your oligo collection's address). Leave `plasmidSheetUrl` empty for now.
 4. Reload and run **🧾 Lab orders 🧾 → Set up the order sheets**. Run it from the account that
    should send the status emails.
 5. On the **Settings** tab, list your grants (with budgets) and the people who place orders, or use
@@ -26,3 +26,16 @@ selected strain, order a strain, set who gets request emails, sort newest / olde
 
 Flow: *Request an order* → orderers are emailed → mark the row **Ordered** (menu or Status dropdown)
 → the requester is emailed → **Received** → emailed again. The **Analysis** tab updates itself.
+
+## Oligo collection (`oligo-collection/`)
+1. Make a **separate** Google Sheet, open **Extensions → Apps Script**.
+2. Paste [`oligo-collection/Code.gs`](oligo-collection/Code.gs), and add the HTML files `AddOligos`,
+   `FindOligo`, `OrderOligos` and `Styles`.
+3. At the top of `Code.gs`, set `labName`, `oligoPrefix` (e.g. `oABC`), `firstOligoNumber` and,
+   optionally, `orderSheetUrl` and `backupsFolderId`.
+4. Reload and run **🧬 Oligo collection 🧬 → Set up a blank oligo sheet**.
+5. To bring in an old list, paste it under the column names and run
+   **Fill in length, GC % and Tm (after pasting oligos in)**.
+
+Menu: add oligos (paste many, preview, optional order), find an oligo (name, gene or sequence on
+either strand), order the selected oligos, reverse complement, sort, backup, format.

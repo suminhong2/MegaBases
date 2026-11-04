@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <form id="form" class="grid" onsubmit="submitForm(event)">
+    <div class="full" id="list"></div>
+    <div>
+      <label for="vendor">Vendor</label>
+      <input id="vendor" name="vendor">
+    </div>
+    <div>
+      <label for="grant">Grant to charge</label>
+      <select id="grant" name="grant"><option value="">Loading...</option></select>
+    </div>
+    <div>
+      <label for="scale">Scale</label>
+      <select id="scale" name="scale"></select>
+    </div>
+    <div>
+      <label for="purification">Purification</label>
+      <select id="purification" name="purification"></select>
+    </div>
+    <div>
+      <label for="requester">Your name</label>
+      <input id="requester" name="requester" required>
+    </div>
+    <div>
+      <label for="email">Your email <span class="hint">(you hear back when it's ordered)</span></label>
+      <input id="email" name="email" type="email" required>
+    </div>
+    <div class="full">
+      <label for="notes">Notes</label>
+      <textarea id="notes" name="notes" placeholder="How soon you need them, which project..."></textarea>
+    </div>
+    <div class="full buttons">
+      <button type="button" onclick="google.script.host.close()">Cancel</button>
+      <button type="submit" class="primary" id="submit">Send to the order sheet</button>
+    </div>
+    <div class="full" id="error"></div>
+  </form>
+
+  <script>
+    const config = <?!= config ?>;
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    $('list').innerHTML = '<table><tr><th>Oligo</th><th>Name</th><th>Sequence</th></tr>' +
+      config.oligos.map(o => '<tr><td><b>' + esc(o.id) + '</b></td><td>' + esc(o.name) + '</td><td class="seq">' +
+        (o.sequence ? esc(o.sequence) : '<span class="bad">no sequence</span>') + '</td></tr>').join('') + '</table>';
+    $('vendor').value = config.vendor;
+    config.scales.forEach(s => $('scale').add(new Option(s, s)));
+    config.purifications.forEach(s => $('purification').add(new Option(s, s)));
+    if (config.oligos[0].scale) $('scale').value = config.oligos[0].scale;
+    if (config.oligos[0].purification) $('purification').value = config.oligos[0].purification;
+    try {
+      $('requester').value = localStorage.getItem('orderName') || '';
+      $('email').value = localStorage.getItem('orderEmail') || '';
+    } catch (e) {}
+
+    google.script.run
+      .withSuccessHandler(info => {
+        const sel = $('grant');
+        sel.innerHTML = '';
+        sel.add(new Option('Choose a grant', ''));
+        info.grants.forEach(g => sel.add(new Option(g, g)));
+        sel.add(new Option('Not sure', 'Not sure'));
+        if (!$('email').value) $('email').value = info.email;
+      })
+      .withFailureHandler(err => { $('error').textContent = err.message || err; $('submit').disabled = true; })
+      .getOrderFormInfo();
+
+    function submitForm(e) {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData($('form')).entries());
+      data.rows = config.oligos.filter(o => o.sequence).map(o => o.row);
+      if (!data.rows.length) { $('error').textContent = 'None of these rows has a sequence.'; return; }
+      try { localStorage.setItem('orderName', data.requester); localStorage.setItem('orderEmail', data.email); } catch (err) {}
+      const btn = $('submit');
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+      $('error').textContent = '';
+      google.script.run
+        .withSuccessHandler(() => google.script.host.close())
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.textContent = 'Send to the order sheet';
+          $('error').textContent = err.message || err;
+        })
+        .orderSelectedOligos(data);
+    }
+  </script>
+</body>
+</html>
