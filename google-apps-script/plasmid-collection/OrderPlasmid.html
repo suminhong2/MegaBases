@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <form id="form" class="grid" onsubmit="submitForm(event)">
+    <div>
+      <label for="plasmid">Plasmid</label>
+      <input id="plasmid" name="plasmid" placeholder="pGH8 or Addgene name" required>
+    </div>
+    <div>
+      <label for="vendor">Order from</label>
+      <select id="vendor" name="vendor">
+        <option>Addgene</option>
+        <option>Other lab</option>
+        <option>Company</option>
+      </select>
+    </div>
+    <div>
+      <label for="catalog" id="catalogLabel">Addgene #</label>
+      <input id="catalog" name="catalog" placeholder="19359">
+    </div>
+    <div>
+      <label for="link">Link</label>
+      <input id="link" name="link" type="url" placeholder="Filled in for Addgene numbers">
+    </div>
+    <div>
+      <label for="grant">Grant to charge</label>
+      <select id="grant" name="grant"><option value="">Loading...</option></select>
+    </div>
+    <div class="inline">
+      <div style="flex:1">
+        <label for="quantity">Quantity</label>
+        <input id="quantity" name="quantity" type="number" min="1" value="1">
+      </div>
+      <div style="flex:1">
+        <label for="price">Price each</label>
+        <input id="price" name="price" type="number" min="0" step="0.01" placeholder="0.00">
+      </div>
+    </div>
+    <div>
+      <label for="requester">Your name</label>
+      <input id="requester" name="requester" required>
+    </div>
+    <div>
+      <label for="email">Your email <span class="hint">(you get an email when it's ordered)</span></label>
+      <input id="email" name="email" type="email" required>
+    </div>
+    <div class="full">
+      <label for="notes">Notes</label>
+      <textarea id="notes" name="notes" placeholder="Which project it is for, how soon you need it..."></textarea>
+    </div>
+    <div class="full hint" id="info">Connecting to the order sheet...</div>
+    <div class="full buttons">
+      <button type="button" onclick="google.script.host.close()">Cancel</button>
+      <button type="submit" class="primary" id="submit">Send to the order sheet</button>
+    </div>
+    <div class="full" id="error"></div>
+  </form>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const prefill = <?!= prefill ?>;
+    $('plasmid').value = prefill.name || prefill.id || '';
+    $('vendor').value = prefill.vendor || 'Addgene';
+    $('catalog').value = prefill.catalog || '';
+    $('link').value = prefill.link || '';
+    try { $('requester').value = localStorage.getItem('orderName') || ''; } catch (e) {}
+
+    function onVendorChange() {
+      const addgene = $('vendor').value === 'Addgene';
+      $('catalogLabel').textContent = addgene ? 'Addgene #' : 'Catalog # (if any)';
+      $('catalog').placeholder = addgene ? '19359' : '';
+    }
+    $('vendor').addEventListener('change', onVendorChange);
+    onVendorChange();
+    $('catalog').addEventListener('input', () => {
+      const n = $('catalog').value.replace(/[^0-9]/g, '');
+      if ($('vendor').value === 'Addgene' && n) $('link').value = 'https://www.addgene.org/' + n + '/';
+    });
+
+    google.script.run
+      .withSuccessHandler(info => {
+        const sel = $('grant');
+        sel.innerHTML = '';
+        sel.add(new Option('Choose a grant', ''));
+        info.grants.forEach(g => sel.add(new Option(g, g)));
+        sel.add(new Option('Not sure', 'Not sure'));
+        $('email').value = info.email || $('email').value;
+        try { if (!$('email').value) $('email').value = localStorage.getItem('orderEmail') || ''; } catch (e) {}
+        $('info').textContent = 'This adds a request to the lab order sheet. The people who place orders get an email.';
+      })
+      .withFailureHandler(err => {
+        $('info').textContent = '';
+        $('error').textContent = err.message || err;
+        $('submit').disabled = true;
+      })
+      .getOrderFormInfo();
+
+    function submitForm(e) {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData($('form')).entries());
+      data.row = prefill.row;
+      data.id = prefill.id;
+      try { localStorage.setItem('orderName', data.requester); localStorage.setItem('orderEmail', data.email); } catch (err) {}
+      const btn = $('submit');
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+      $('error').textContent = '';
+      google.script.run
+        .withSuccessHandler(() => google.script.host.close())
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.textContent = 'Send to the order sheet';
+          $('error').textContent = err.message || err;
+        })
+        .submitPlasmidOrder(data);
+    }
+  </script>
+</body>
+</html>

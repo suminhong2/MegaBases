@@ -37,9 +37,11 @@ const CONFIG = {
 
 // Columns of the Oligos sheet. The script finds columns by these names, so you can add your
 // own columns at the end. Length, GC % and Tm are filled in by the script.
+// After the oligo number, the order follows the lab primer list: name, gene / target, purpose,
+// description, sequence, length. "Format the sheet" moves an older sheet's columns into this order.
 const OLIGO_HEADERS = [
-  'Oligo #', 'Name', "Sequence (5'→3')", 'Length', 'GC %', 'Tm (°C)',
-  'Gene / target', 'Purpose', 'Designed by', 'Record date',
+  'Oligo #', 'Name', 'Gene / target', 'Purpose', 'Description', "Sequence (5'→3')", 'Length',
+  'GC %', 'Tm (°C)', 'Designed by', 'Record date',
   'Modifications', 'Scale', 'Purification', 'Vendor', 'Box location', 'Concentration (µM)',
   'Order', 'Notes',
 ];
@@ -213,10 +215,31 @@ function startAddOligos() {
   SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(760).setHeight(720), 'Add oligos');
 }
 
+// Looks like a DNA sequence (8+ bases, spaces allowed), not a word like "genotyping"
+function looksLikeSequence(text) {
+  const t = String(text || '').trim();
+  return /^(5['′’]?-?)?[ACGTUN\s]+(-?3['′’]?)?$/i.test(t) && cleanSequence(t).length >= 8;
+}
+
 // One line per oligo: "name<tab>sequence", "name, sequence", "name sequence" or just "sequence".
-// Returns [{ name, sequence, error }]
+// Rows copied from the lab primer list also work: name, gene / target, purpose, description,
+// sequence, length (tab-separated, as Excel and Sheets copy them; the length is worked out again).
+// A header row (with the word "sequence" in it) is skipped.
+// Returns [{ name, sequence, error, target, purpose, description }]
 function parseOligoLines(text) {
-  return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(l => l).map(line => {
+  return String(text || '').split(/\r?\n/).filter(l => l.trim()).map(line => {
+    if (/\t/.test(line)) {
+      const parts = line.split('\t').map(p => p.trim());
+      const k = parts.findIndex((p, i) => i > 0 && looksLikeSequence(p));
+      if (k > 1) {
+        const sequence = cleanSequence(parts[k]);
+        return { name: parts[0], target: parts[1] || '', purpose: k > 2 ? parts[2] : '',
+                 description: k > 3 ? parts.slice(3, k).filter(p => p).join('; ') : '',
+                 sequence: sequence, error: '' };
+      }
+      if (k === -1 && /sequence/i.test(line) && !parts.some(looksLikeSequence)) return null;
+    }
+    line = line.trim();
     let name = '', raw = line;
     if (/[\t,;]/.test(line)) {
       const parts = line.split(/\t|,|;/).map(p => p.trim()).filter(p => p);
@@ -227,9 +250,9 @@ function parseOligoLines(text) {
       if (m && !/^[ACGTUN]+$/i.test(m[1]) && cleanSequence(m[2])) { name = m[1]; raw = m[2]; }
     }
     const sequence = cleanSequence(raw);
-    return { name: name, sequence: sequence,
+    return { name: name, sequence: sequence, target: '', purpose: '', description: '',
              error: sequence ? '' : 'Not a DNA sequence: "' + raw + '" (use A C G T, or IUPAC letters like N, R, Y)' };
-  });
+  }).filter(l => l);
 }
 
 // Called by the form's Preview: what would be added, and which ones are already in the sheet
@@ -239,7 +262,8 @@ function previewOligos(data) {
   const [prefix, next] = getNumbering();
   let n = next;
   return lines.map(l => {
-    const out = { name: l.name, sequence: l.sequence, error: l.error, id: '', length: '', gc: '', tm: '', same: [] };
+    const out = { name: l.name, sequence: l.sequence, error: l.error, id: '', length: '', gc: '', tm: '', same: [],
+                  target: l.target, purpose: l.purpose, description: l.description };
     if (l.error) return out;
     const stats = sequenceStats(l.sequence);
     out.id = prefix + (n++);
@@ -283,7 +307,10 @@ function addOligos(data) {
       const v = {
         'Oligo #': id, 'Name': l.name, [SEQ]: l.sequence,
         'Length': stats[0], 'GC %': stats[1], 'Tm (°C)': stats[2],
-        'Gene / target': String(data.target || '').trim(), 'Purpose': String(data.purpose || '').trim(),
+        // A value pasted on the line wins over the one typed in the form
+        'Gene / target': l.target || String(data.target || '').trim(),
+        'Purpose': l.purpose || String(data.purpose || '').trim(),
+        'Description': l.description || String(data.description || '').trim(),
         'Designed by': author, 'Record date': now,
         'Modifications': String(data.mods || '').trim(),
         'Scale': order ? String(data.scale || '') : '', 'Purification': order ? String(data.purification || '') : '',
@@ -339,7 +366,7 @@ function findOligos(query) {
       else if (s && rc.indexOf(s) !== -1) match = 'binds inside it (other strand)';
     }
     if (!match) {
-      const text = [v['Oligo #'], v['Name'], v['Gene / target'], v['Purpose'], v['Notes']].join(' ').toLowerCase();
+      const text = [v['Oligo #'], v['Name'], v['Gene / target'], v['Purpose'], v['Description'], v['Notes']].join(' ').toLowerCase();
       if (words.every(w => text.indexOf(w) !== -1)) match = 'name / gene';
     }
     if (match) found.push({ row: o.row, id: v['Oligo #'], name: v['Name'], sequence: v[SEQ], tm: v['Tm (°C)'],
@@ -648,7 +675,7 @@ function stampMissingTimes(dateRange) {
   if (changed) dateRange.setValues(out).setNumberFormat(DATE_FORMAT);
 }
 
-// Run "setupDailyBackupTrigger" once from the editor to back up every night.
+// Menu "Turn on weekly backups" (or run setupWeeklyBackupTrigger once from the editor).
 function createBackup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const version = parseInt(getOligos().getRange(CONFIG.versionCell).getValue(), 10) || 0;
@@ -661,11 +688,24 @@ function createBackupFromMenu() {
   SpreadsheetApp.getActive().toast('Backup saved as ' + createBackup());
 }
 
-function setupDailyBackupTrigger() {
+// Backs up once a week, Sunday around 2 AM (the script's time zone). Replaces any earlier
+// backup trigger, including the old daily one, so running it again never makes duplicates.
+function setupWeeklyBackupTrigger() {
   ScriptApp.getProjectTriggers()
     .filter(t => t.getHandlerFunction() === 'createBackup')
     .forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('createBackup').timeBased().everyDays(1).atHour(2).create();
+  ScriptApp.newTrigger('createBackup').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(2).create();
+}
+
+function setupWeeklyBackupFromMenu() {
+  try {
+    DriveApp.getFolderById(CONFIG.backupsFolderId);
+  } catch (e) {
+    SpreadsheetApp.getUi().alert('Set backupsFolderId at the top of Code.gs to a Drive folder you can edit, save, and try again.');
+    return;
+  }
+  setupWeeklyBackupTrigger();
+  SpreadsheetApp.getActive().toast('A backup will be saved every Sunday around 2 AM.', 'Weekly backups on', 8);
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -681,8 +721,12 @@ const THEME = {
   stripe: '#f5f9fa',
   grid: '#dde6e8',
 };
-const COLUMN_WIDTHS = [85, 150, 330, 60, 60, 65, 130, 200, 120, 90, 130, 85, 120, 80, 110, 95, 170, 260];
-const LEFT_ALIGNED = ['Name', SEQ, 'Gene / target', 'Purpose', 'Designed by', 'Modifications', 'Notes'];
+const COLUMN_WIDTHS = {
+  'Oligo #': 85, 'Name': 150, 'Gene / target': 130, 'Purpose': 200, 'Description': 260, [SEQ]: 330, 'Length': 60,
+  'GC %': 60, 'Tm (°C)': 65, 'Designed by': 120, 'Record date': 90, 'Modifications': 130, 'Scale': 85,
+  'Purification': 120, 'Vendor': 80, 'Box location': 110, 'Concentration (µM)': 95, 'Order': 170, 'Notes': 260,
+};
+const LEFT_ALIGNED = ['Name', 'Gene / target', 'Purpose', 'Description', SEQ, 'Designed by', 'Modifications', 'Notes'];
 
 function setupOligoSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -698,12 +742,45 @@ function setupOligoSheet() {
   SpreadsheetApp.getActive().toast('The Oligos sheet is ready. Check the oligo prefix and next number at the top.');
 }
 
+// Adds missing columns (e.g. Description, new in this version) and moves the columns into the
+// OLIGO_HEADERS order. Whole columns move, so every oligo keeps its own values and links.
+// Your own extra columns end up after the standard ones.
+function arrangeColumns(s) {
+  const header = CONFIG.headerRow;
+  const read = () => s.getRange(header, 1, 1, Math.max(s.getLastColumn(), 1)).getDisplayValues()[0].map(h => h.trim());
+  let headers = read();
+  let last = headers.length;
+  while (last > 0 && !headers[last - 1]) last--;
+  const missing = OLIGO_HEADERS.filter(h => headers.indexOf(h) === -1);
+  if (missing.length) {
+    if (last + missing.length > s.getMaxColumns()) s.insertColumnsAfter(s.getMaxColumns(), last + missing.length - s.getMaxColumns());
+    s.getRange(header, last + 1, 1, missing.length).setValues([missing]);
+    headers = read();
+  }
+  if (OLIGO_HEADERS.every((h, i) => headers[i] === h)) return;
+  // Moving columns works best without a filter or frozen columns; formatSheet puts both back
+  if (s.getFilter()) s.getFilter().remove();
+  s.setFrozenColumns(0);
+  // Whole columns move, including the prefix / next number cells above the table: keep those in place
+  const top = s.getRange(1, 1, header - 1, s.getMaxColumns());
+  const topValues = top.getValues();
+  OLIGO_HEADERS.forEach((h, i) => {
+    const at = headers.indexOf(h) + 1;
+    if (at !== i + 1) {
+      s.moveColumns(s.getRange(1, at, s.getMaxRows(), 1), i + 1);
+      headers = read();
+    }
+  });
+  top.clearContent().setValues(topValues);
+}
+
 function formatSheet() {
   const s = getOligos();
   const header = CONFIG.headerRow;
   // Put back any missing column names (keeps extra columns you added at the end)
   const current = s.getRange(header, 1, 1, OLIGO_HEADERS.length).getDisplayValues()[0];
   if (current.every(h => !h.trim())) s.getRange(header, 1, 1, OLIGO_HEADERS.length).setValues([OLIGO_HEADERS]);
+  withLock(() => arrangeColumns(s));
   const nCols = Math.max(s.getLastColumn(), OLIGO_HEADERS.length);
   const col = getColumns(s);
 
@@ -739,10 +816,12 @@ function formatSheet() {
     .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.scales, true).setAllowInvalid(true).build());
   s.getRange(header + 1, col['Purification'], rows, 1)
     .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.purifications, true).setAllowInvalid(true).build());
+  const filter = s.getFilter();
+  if (filter && filter.getRange().getLastColumn() < nCols) filter.remove();
   if (!s.getFilter()) table.createFilter();
   s.setFrozenRows(header);
   s.setFrozenColumns(2);
-  OLIGO_HEADERS.forEach((h, i) => s.setColumnWidth(col[h], COLUMN_WIDTHS[i]));
+  OLIGO_HEADERS.forEach(h => s.setColumnWidth(col[h], COLUMN_WIDTHS[h] || 120));
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -761,6 +840,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Fill in length, GC % and Tm (after pasting oligos in)', 'fillInMissing')
     .addItem('Create a backup now', 'createBackupFromMenu')
+    .addItem('Turn on weekly backups', 'setupWeeklyBackupFromMenu')
     .addItem('Set up a blank oligo sheet', 'setupOligoSheet')
     .addItem('Format the sheet', 'formatSheet')
     .addToUi();

@@ -9,16 +9,23 @@
    `alleleCode`, `labName` and, optionally, `orderSheetUrl` (the ordering sheet's address).
 5. Save, reload the sheet, and run **🪱 Worm collection 🪱 → Set up blank collection sheets**.
    Approve the permissions (Advanced → Go to … (unsafe) → Allow: it's your own script).
-6. Optional: run `setupDailyBackupTrigger` once from the editor for nightly backups.
+6. Run **🪱 Worm collection 🪱 → Turn on weekly backups** (a copy every Sunday around 2 AM).
+   If you had the old nightly backup, this replaces it.
+
+Updating from an earlier version: paste the new `Code.gs`, `AddNewStrain` and `AddExternalStrain`,
+reload, and run **Format the sheets** once. It adds the **Genotyping primers** column at the end
+(column L, after # of vials), so no existing column moves, and lines up the link columns of old
+requests on the Requests sheet.
 
 Menu: create a new strain, add an existing strain (CGC lookup, prefixes for other labs), request the
-selected strain, order a strain, set who gets request emails, sort newest / oldest first, backup, format.
+selected strain, order a strain, set who gets request emails, sort newest / oldest first, backup
+(now and weekly), format.
 
 ## Ordering (`ordering/`)
 1. Make a **separate** Google Sheet, open **Extensions → Apps Script**.
 2. Paste [`ordering/Code.gs`](ordering/Code.gs), and add the HTML files `OrderForm` and `Styles`.
 3. At the top of `Code.gs`, set `labName`, `strainSheetUrl` (your strain collection's address) and
-   `oligoSheetUrl` (your oligo collection's address). Leave `plasmidSheetUrl` empty for now.
+   `oligoSheetUrl` (your oligo collection's address). `plasmidSheetUrl` is optional.
 4. Reload and run **🧾 Lab orders 🧾 → Set up the order sheets**. Run it from the account that
    should send the status emails.
 5. On the **Settings** tab, list your grants (with budgets) and the people who place orders, or use
@@ -27,13 +34,36 @@ selected strain, order a strain, set who gets request emails, sort newest / olde
 Flow: *Request an order* → orderers are emailed → mark the row **Ordered** (menu or Status dropdown)
 → the requester is emailed → **Received** → emailed again. The **Analysis** tab updates itself.
 
+## Plasmid collection (`plasmid-collection/`)
+1. Make a **separate** Google Sheet, open **Extensions → Apps Script**.
+2. Paste [`plasmid-collection/Code.gs`](plasmid-collection/Code.gs), and add the HTML files
+   `AddPlasmid`, `AddFiles`, `OrderPlasmid` and `Styles`.
+3. At the top of `Code.gs`, set `labName`, `plasmidPrefix` (e.g. `pABC`), `firstPlasmidNumber`,
+   `backupsFolderId` and, optionally, `orderSheetUrl` and `plasmidFilesFolderId` (where uploaded
+   maps and sequencing files go; empty = a "Plasmid files" folder next to the sheet).
+4. Reload and run **🧫 Plasmid collection 🧫 → Set up a blank plasmid sheet**, then
+   **Turn on weekly backups**.
+
+Columns: Plasmid #, Name, Created by, Date frozen, Description, Backbone, Insert / gene, Resistance,
+Source, Box location, Notes, Order, Plasmid file, Sequencing file (always last).
+
+Menu: add a plasmid (with map / sequencing files as Drive links or uploads), add files to the
+selected plasmid later, order a plasmid (Addgene / other labs) into the ordering sheet, sort by
+number or date frozen, backup (now and weekly), format.
+
 ## Oligo collection (`oligo-collection/`)
 1. Make a **separate** Google Sheet, open **Extensions → Apps Script**.
 2. Paste [`oligo-collection/Code.gs`](oligo-collection/Code.gs), and add the HTML files `AddOligos`,
    `FindOligo`, `OrderOligos` and `Styles`.
 3. At the top of `Code.gs`, set `labName`, `oligoPrefix` (e.g. `oABC`), `firstOligoNumber` and,
    optionally, `orderSheetUrl` and `backupsFolderId`.
-4. Reload and run **🧬 Oligo collection 🧬 → Set up a blank oligo sheet**.
+4. Reload and run **🧬 Oligo collection 🧬 → Set up a blank oligo sheet**, then
+   **Turn on weekly backups**.
+
+Columns follow the lab primer list: Oligo #, Name, Gene / target, Purpose, Description, Sequence,
+Length, then GC %, Tm and the rest. Updating from an earlier version: paste the new `Code.gs` and
+`AddOligos`, reload, and run **Format the sheet** once. It adds the Description column and moves
+whole columns into this order, so every oligo keeps its values.
 5. To bring in an old list, paste it under the column names and run
    **Fill in length, GC % and Tm (after pasting oligos in)**.
 

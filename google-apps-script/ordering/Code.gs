@@ -15,16 +15,16 @@ const CONFIG = {
 
   // Your other MegaBases sheets. Paste each one's whole address from the browser bar.
   // Strain orders check the strain collection, oligo orders the oligo collection.
-  // Plasmid is left blank for now.
   strainSheetUrl: 'PASTE_YOUR_STRAIN_SHEET_URL_HERE',
-  plasmidSheetUrl: '',            // not built yet
+  plasmidSheetUrl: '',            // optional: the plasmid collection's address
   oligoSheetUrl: 'PASTE_YOUR_OLIGO_SHEET_URL_HERE',
   oligoVendor: 'IDT',
 };
 
-// What kind of order. Plasmid is switched off in the form until that sheet exists.
+// What kind of order. Plasmid orders are usually sent from the plasmid collection
+// (menu: Order a plasmid); here they use the same fields as supplies.
 const ORDER_TYPES = ['Strain', 'Plasmid', 'Oligo', 'Supplies / other'];
-const TYPES_READY = ['Strain', 'Oligo', 'Supplies / other'];
+const TYPES_READY = ['Strain', 'Plasmid', 'Oligo', 'Supplies / other'];
 
 // Columns of the Orders tab, in order. The script finds columns by these names.
 const COLS = [

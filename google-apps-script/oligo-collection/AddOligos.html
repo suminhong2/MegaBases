@@ -7,7 +7,7 @@
 <body>
   <form id="form" class="grid" onsubmit="submitForm(event)">
     <div class="full">
-      <label for="lines">Oligos <span class="hint">one per line: name, then sequence 5'→3' (tab, comma or space between). Paste straight from Excel or a primer design tool.</span></label>
+      <label for="lines">Oligos <span class="hint">one per line: name, then sequence 5'→3' (tab, comma or space between). Paste straight from Excel or a primer design tool. Rows copied from the lab primer list (name, gene / target, purpose, description, sequence, length) fill in those columns too.</span></label>
       <textarea id="lines" name="lines" class="seq" required placeholder="unc-54_F	ATGTCTGCCAACCAAACAAG&#10;unc-54_R	TTAGAGACGTTCGACCTTGG"></textarea>
     </div>
     <div class="full">
@@ -22,6 +22,10 @@
     <div>
       <label for="purpose">Purpose</label>
       <input id="purpose" name="purpose" placeholder="Genotyping e1301, CRISPR repair template...">
+    </div>
+    <div class="full">
+      <label for="description">Description <span class="hint">(used for lines that don't have their own)</span></label>
+      <input id="description" name="description" placeholder="Forward primer 200 bp upstream of the start codon">
     </div>
     <div>
       <label for="author">Designed by</label>
@@ -131,7 +135,7 @@
           let html = '<table><tr><th>Will be</th><th>Name</th><th>Sequence</th><th>nt</th><th>GC %</th><th>Tm</th></tr>';
           rows.forEach(r => {
             if (r.error) { html += '<tr><td colspan="6" class="bad">' + esc(r.error) + '</td></tr>'; return; }
-            html += '<tr><td><b>' + esc(r.id) + '</b></td><td>' + esc(r.name) + '</td><td class="seq">' + esc(r.sequence) +
+            html += '<tr><td><b>' + esc(r.id) + '</b></td><td>' + esc(r.name) + (r.target || r.purpose ? '<br><span class="hint">' + esc([r.target, r.purpose].filter(x => x).join(' · ')) + '</span>' : '') + '</td><td class="seq">' + esc(r.sequence) +
               '</td><td>' + r.length + '</td><td>' + r.gc + '</td><td>' + (r.tm === '' ? '-' : r.tm) + '</td></tr>';
             if (r.same.length) html += '<tr><td></td><td colspan="5" class="warn">Same sequence as ' +
               r.same.map(s => esc(s.id) + (s.name ? ' (' + esc(s.name) + ')' : '') + (s.reverse ? ', reverse complement' : '')).join(', ') + '</td></tr>';
