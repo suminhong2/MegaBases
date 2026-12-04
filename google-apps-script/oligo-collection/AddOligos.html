@@ -7,8 +7,20 @@
 <body>
   <form id="form" class="grid" onsubmit="submitForm(event)">
     <div class="full">
-      <label for="lines">Oligos <span class="hint">one per line: name, then sequence 5'→3' (tab, comma or space between). Paste straight from Excel or a primer design tool. Lines without a name get the next number (e.g. oREC12). Rows copied from the lab primer list (name, gene / target, purpose, description, sequence, length) fill in those columns too.</span></label>
+      <label for="lines">Oligos <span class="hint">one per line: name, then sequence 5'→3' (tab, comma or space between). Paste straight from Excel or a primer design tool. Each oligo is named o + your initials + the next number (oSH1, oSH2...); a name typed on the line is kept in the description. Rows copied from the lab primer list (name, gene / target, purpose, description, sequence, length) fill in those columns too.</span></label>
       <textarea id="lines" name="lines" class="seq" required placeholder="unc-54_F	ATGTCTGCCAACCAAACAAG&#10;unc-54_R	TTAGAGACGTTCGACCTTGG"></textarea>
+    </div>
+    <div>
+      <label for="author">Created by <span class="hint">(first and last name)</span></label>
+      <input id="author" name="author" placeholder="Sumin Hong" required>
+    </div>
+    <div>
+      <label for="initials">Initials in the name</label>
+      <input id="initials" name="initials" maxlength="4" placeholder="SH">
+      <div class="hint" id="nameHint"></div>
+    </div>
+    <div class="full">
+      <label class="check"><input type="checkbox" id="lab" name="lab"> Lab oligo: name it with the lab prefix instead (oREC1, oREC2...)</label>
     </div>
     <div class="full">
       <button type="button" onclick="preview()">Preview</button>
@@ -77,6 +89,22 @@
       $('requester').value = localStorage.getItem('orderName') || '';
       $('email').value = localStorage.getItem('orderEmail') || '';
     } catch (e) {}
+    try { $('author').value = localStorage.getItem('oligoAuthor') || ''; } catch (e) {}
+    // Initials follow the name until you type your own (e.g. when two people share initials)
+    function initialsOf(name) {
+      const w = name.trim().split(/\s+/).filter(x => /[A-Za-z]/.test(x));
+      return w.length < 2 ? '' : ((w[0].match(/[A-Za-z]/) || [''])[0] + (w[w.length - 1].match(/[A-Za-z]/) || [''])[0]).toUpperCase();
+    }
+    function updateNameHint() {
+      if (!$('initials').dataset.typed) $('initials').value = initialsOf($('author').value);
+      $('initials').disabled = $('lab').checked;
+      const prefix = $('lab').checked ? config.labPrefix : 'o' + $('initials').value.toUpperCase();
+      $('nameHint').textContent = prefix.length > 1 ? 'Names: ' + prefix + '1, ' + prefix + '2... (next free number)' : '';
+    }
+    $('author').addEventListener('input', updateNameHint);
+    $('initials').addEventListener('input', () => { $('initials').dataset.typed = $('initials').value ? '1' : ''; updateNameHint(); });
+    $('lab').addEventListener('change', updateNameHint);
+    updateNameHint();
     $('vendor').value = config.vendor;
     config.scales.forEach(s => $('scale').add(new Option(s, s)));
     config.purifications.forEach(s => $('purification').add(new Option(s, s)));
@@ -126,7 +154,7 @@
           $('preview').innerHTML = html + '</table>';
         })
         .withFailureHandler(err => { $('preview').innerHTML = '<p class="bad">' + esc(err.message || err) + '</p>'; })
-        .previewOligos({ lines: $('lines').value });
+        .previewOligos({ lines: $('lines').value, author: $('author').value, initials: $('initials').value, lab: $('lab').checked });
     }
 
     function submitForm(e) {
@@ -134,7 +162,10 @@
       const data = Object.fromEntries(new FormData($('form')).entries());
       data.order = $('order').checked;
       data.allowSame = $('allowSame').checked;
+      data.lab = $('lab').checked;
+      data.initials = $('initials').value;
       try {
+        localStorage.setItem('oligoAuthor', data.author);
         if (data.order) { localStorage.setItem('orderName', data.requester); localStorage.setItem('orderEmail', data.email); }
       } catch (err) {}
       const btn = $('submit');

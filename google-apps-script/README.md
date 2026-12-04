@@ -56,12 +56,14 @@ name, backup (now and weekly), format.
 1. Make a **separate** Google Sheet, open **Extensions → Apps Script**.
 2. Paste [`oligo-collection/Code.gs`](oligo-collection/Code.gs), and add the HTML files `AddOligos`,
    `FindOligo`, `OrderOligos` and `Styles`.
-3. At the top of `Code.gs`, set `labName`, `oligoPrefix` (e.g. `oABC`), `firstOligoNumber` and,
+3. At the top of `Code.gs`, set `labName`, `oligoPrefix` (lab oligos, e.g. `oABC`) and,
    optionally, `orderSheetUrl` and `backupsFolderId`.
 4. Reload and run **🧬 Oligo collection 🧬 → Set up a blank oligo sheet**, then
    **Turn on weekly backups**.
 
-Columns: Name, Gene / target, Purpose, Description, Sequence, Length, Order. Updating from an
+Columns: Name, Created by, Gene / target, Purpose, Description, Sequence, Length, Order.
+Names: o + first and last initials + the next number for those initials (oSH1, oSH2...); tick
+"Lab oligo" in the add form for the lab prefix (oREC1...). Initials can be typed in when two people share them. Updating from an
 earlier version: paste the new `Code.gs`, `AddOligos` and `FindOligo`, reload, and run
 **Format the sheet** once. It asks before deleting the old columns (Oligo #, GC %, Tm, Designed by,
 Record date, Modifications, Scale, Purification, Vendor, Box location, Concentration, Notes); an

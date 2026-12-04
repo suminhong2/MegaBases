@@ -6,14 +6,13 @@ const CONFIG = {
   menuName: '🧬 Oligo collection 🧬',
   labName: 'Wontakal',
 
-  // Oligos pasted without a name are named prefix + number: oREC1, oREC2... These win over
-  // the cells on the Oligos sheet; leave '' to use the cells instead.
+  // Oligo names: o + the first and last initials of whoever made it + the next number for those
+  // initials (Sumin Hong -> oSH1, oSH2...). Oligos made for the lab itself are named with this
+  // prefix instead: oREC1, oREC2... This wins over the cell on the Oligos sheet; leave '' to use it.
   oligoPrefix: 'oREC',
-  firstOligoNumber: 1,
 
   // Cells at the top of the Oligos sheet (edit if you move things around)
-  prefixCell: 'B2',       // oligo prefix, e.g. oREC
-  nextNumberCell: 'D2',   // next free oligo number
+  prefixCell: 'B2',       // lab oligo prefix, e.g. oREC
   dateCell: 'F2',         // last edited date
   versionCell: 'H2',      // version number, incremented on every edit
   headerRow: 4,           // column names; oligos start on the row below
@@ -36,9 +35,9 @@ const CONFIG = {
 };
 
 // Columns of the Oligos sheet, as in the lab primer list, plus Order (a link to the order
-// request). The script finds columns by these names. Length is filled in by the script.
+// request) and who made it. The script finds columns by these names. Length is filled in by the script.
 const OLIGO_HEADERS = [
-  'Name', 'Gene / target', 'Purpose', 'Description', "Sequence (5'→3')", 'Length', 'Order',
+  'Name', 'Created by', 'Gene / target', 'Purpose', 'Description', "Sequence (5'→3')", 'Length', 'Order',
 ];
 const SEQ = "Sequence (5'→3')";
 // Columns an earlier version of this script made. "Format the sheet" deletes them (it asks first
@@ -113,14 +112,31 @@ function readOligos(sheet) {
   return out;
 }
 
-// [prefix, next number]
-function getNumbering() {
-  const sheet = getOligos();
-  const prefix = String(CONFIG.oligoPrefix || sheet.getRange(CONFIG.prefixCell).getValue()).trim();
-  const next = parseInt(sheet.getRange(CONFIG.nextNumberCell).getValue(), 10);
-  if (!prefix) throw new Error('Fill in the oligo prefix (cell ' + CONFIG.prefixCell + ' on the Oligos sheet).');
-  return [prefix, next > 0 ? next : CONFIG.firstOligoNumber];
+// The lab oligo prefix, e.g. oREC
+function labPrefix() {
+  const prefix = String(CONFIG.oligoPrefix || getOligos().getRange(CONFIG.prefixCell).getValue()).trim();
+  if (!prefix) throw new Error('Fill in the lab oligo prefix (cell ' + CONFIG.prefixCell + ' on the Oligos sheet).');
+  return prefix;
 }
+
+// "Sumin Hong" -> "SH": first letter of the first and of the last name
+function initialsOf(fullName) {
+  const words = String(fullName || '').trim().split(/\s+/).filter(w => /[A-Za-z]/.test(w));
+  if (words.length < 2) return '';
+  const letter = w => (w.match(/[A-Za-z]/) || [''])[0];
+  return (letter(words[0]) + letter(words[words.length - 1])).toUpperCase();
+}
+
+// The prefix new oligos get: oREC for lab oligos, otherwise o + initials (typed, or from the name)
+function prefixFor(data) {
+  if (data.lab === true || data.lab === 'on' || data.lab === 'true') return labPrefix();
+  const initials = String(data.initials || initialsOf(data.author)).trim().toUpperCase();
+  if (!/^[A-Z]{1,4}$/.test(initials)) throw new Error('Type your first and last name (or your initials, letters only) in Created by.');
+  return 'o' + initials;
+}
+
+// Names already in the series: o + 1-5 letters + number (oSH12, oREC3)
+const SERIES_NAME = /^o[A-Za-z]{1,5}\d+$/;
 
 function bumpDateAndVersion(sheet) {
   sheet.getRange(CONFIG.dateCell).setValue(getDateIsoFormat());
@@ -207,7 +223,8 @@ function include(filename) {
 function startAddOligos() {
   const template = HtmlService.createTemplateFromFile('AddOligos');
   template.config = JSON.stringify({ scales: CONFIG.scales, purifications: CONFIG.purifications,
-                                     vendor: CONFIG.defaultVendor, orderSheet: !!orderSheetUrl() });
+                                     vendor: CONFIG.defaultVendor, orderSheet: !!orderSheetUrl(),
+                                     labPrefix: labPrefix() });
   SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(760).setHeight(720), 'Add oligos');
 }
 
@@ -251,39 +268,49 @@ function parseOligoLines(text) {
   }).filter(l => l);
 }
 
-// Names for the pasted lines: the name on the line, or prefix + the next free number.
-// Returns { names, next } where next is the new "next number" to store.
-function nameLines(lines, existing) {
-  const [prefix, start] = getNumbering();
+// Names for the pasted lines. A name already in the series (e.g. oSH12, from an old list) is kept;
+// every other line gets prefix + the next free number for that prefix (oSH13, oSH14...).
+// Returns [{ name, label }]: label is a name typed on the line that was not used as the name,
+// so it can be kept in the description.
+function nameLines(lines, existing, prefix) {
   const taken = {};
   existing.forEach(n => { taken[String(n).trim().toUpperCase()] = true; });
   const re = new RegExp('^' + prefix.replace(/[^A-Za-z0-9]/g, '\\$&') + '(\\d+)$', 'i');
-  let next = start;
-  const names = lines.map(l => {
-    if (l.name) return l.name;
+  let next = 1;
+  existing.concat(lines.map(l => l.name || '')).forEach(n => {
+    const m = String(n).trim().match(re);
+    if (m) next = Math.max(next, Number(m[1]) + 1);
+  });
+  return lines.map(l => {
+    const typed = String(l.name || '').trim();
+    if (typed && SERIES_NAME.test(typed)) return { name: typed, label: '' };
     while (taken[(prefix + next).toUpperCase()]) next++;
     const name = prefix + next++;
     taken[name.toUpperCase()] = true;
-    return name;
+    return { name: name, label: typed };
   });
-  // A typed name in the numbered series (e.g. oREC40) moves the next number past it
-  names.forEach(n => { const m = n.match(re); if (m) next = Math.max(next, Number(m[1]) + 1); });
-  return { names: names, next: next };
+}
+
+function withLabel(label, description) {
+  return [label, description].filter(x => x).join('; ');
 }
 
 // Called by the form's Preview: what would be added, and which ones are already in the sheet
 function previewOligos(data) {
   const lines = parseOligoLines(data.lines);
   const oligos = readOligos(getOligos());
-  const named = nameLines(lines.filter(l => !l.error), oligos.map(o => o.values['Name']));
+  const prefix = prefixFor(data);
+  const named = nameLines(lines.filter(l => !l.error), oligos.map(o => o.values['Name']), prefix);
   let k = 0;
   return lines.map(l => {
     const out = { name: l.name, sequence: l.sequence, error: l.error, id: '', length: '', gc: '', tm: '', same: [],
                   target: l.target, purpose: l.purpose, description: l.description };
     if (l.error) return out;
     const stats = sequenceStats(l.sequence);
-    out.id = named.names[k++];
+    const nm = named[k++];
+    out.id = nm.name;
     out.name = '';
+    out.description = withLabel(nm.label, out.description);
     out.length = stats[0]; out.gc = stats[1]; out.tm = stats[2];
     out.same = findSameSequence(oligos, l.sequence);
     if (oligos.some(o => o.values['Name'].trim().toUpperCase() === out.id.toUpperCase())) {
@@ -300,8 +327,11 @@ function addOligos(data) {
   if (!lines.length) throw new Error('Paste at least one sequence.');
   const bad = lines.filter(l => l.error);
   if (bad.length) throw new Error(bad.map(l => l.error).join('\n'));
+  const author = String(data.author || '').trim();
+  if (!author) throw new Error('Fill in Created by.');
   const order = data.order === true || data.order === 'on' || data.order === 'true';
   if (order) checkOrderFields(data);
+  const prefix = prefixFor(data);
 
   const sheet = getOligos();
   const added = withLock(() => {
@@ -314,29 +344,29 @@ function addOligos(data) {
       if (same.length) throw new Error('Already in the collection:\n' + same.join('\n') + '\nTick "Add them anyway" to add them again.');
     }
     const existing = oligos.map(o => o.values['Name'].trim().toUpperCase());
-    const named = nameLines(lines, existing);
-    const clash = named.names.filter((n, i) => existing.indexOf(n.toUpperCase()) !== -1 ||
-      named.names.findIndex(x => x.toUpperCase() === n.toUpperCase()) !== i);
+    const named = nameLines(lines, existing, prefix);
+    const names = named.map(x => x.name);
+    const clash = names.filter((n, i) => existing.indexOf(n.toUpperCase()) !== -1 ||
+      names.findIndex(x => x.toUpperCase() === n.toUpperCase()) !== i);
     if (clash.length) throw new Error('These names are already used: ' + clash.join(', ') + '. Give each oligo its own name.');
     const col = getColumns(sheet);
     const first = sheet.getLastRow() + 1;
     const rows = lines.map((l, i) => {
       const v = {
-        'Name': named.names[i],
+        'Name': names[i], 'Created by': author,
         // A value pasted on the line wins over the one typed in the form
         'Gene / target': l.target || String(data.target || '').trim(),
         'Purpose': l.purpose || String(data.purpose || '').trim(),
-        'Description': l.description || String(data.description || '').trim(),
+        'Description': withLabel(named[i].label, l.description || String(data.description || '').trim()),
         [SEQ]: l.sequence, 'Length': l.sequence.length, 'Order': '',
       };
       const row = new Array(col.count).fill('');
       OLIGO_HEADERS.forEach(h => { row[col[h] - 1] = v[h]; });
-      return { id: named.names[i], name: '', sequence: l.sequence, length: l.sequence.length, row: first + i, values: row };
+      return { id: names[i], name: '', sequence: l.sequence, length: l.sequence.length, row: first + i, values: row };
     });
     const need = first + rows.length - 1 - sheet.getMaxRows();
     if (need > 0) sheet.insertRowsAfter(sheet.getMaxRows(), need);
     sheet.getRange(first, 1, rows.length, col.count).setValues(rows.map(r => r.values));
-    sheet.getRange(CONFIG.nextNumberCell).setValue(named.next);
     bumpDateAndVersion(sheet);
     return rows;
   });
@@ -376,7 +406,7 @@ function findOligos(query) {
       else if (s && rc.indexOf(s) !== -1) match = 'binds inside it (other strand)';
     }
     if (!match) {
-      const text = [v['Name'], v['Gene / target'], v['Purpose'], v['Description']].join(' ').toLowerCase();
+      const text = [v['Name'], v['Created by'], v['Gene / target'], v['Purpose'], v['Description']].join(' ').toLowerCase();
       if (words.every(w => text.indexOf(w) !== -1)) match = 'name / gene';
     }
     if (match) found.push({ row: o.row, id: v['Name'], name: v['Purpose'], sequence: v[SEQ],
@@ -586,8 +616,15 @@ function fillInMissing() {
     const values = sheet.getRange(CONFIG.headerRow + 1, 1, n, col.count).getValues();
     const unnamed = values.map((r, i) => (String(r[col[SEQ] - 1]).trim() && !String(r[col['Name'] - 1]).trim()) ? i : -1)
       .filter(i => i !== -1);
-    const named = nameLines(unnamed.map(() => ({ name: '' })), values.map(r => String(r[col['Name'] - 1])));
-    unnamed.forEach((i, k) => { values[i][col['Name'] - 1] = named.names[k]; });
+    // Each unnamed oligo is named after its Created by (or as a lab oligo when that is empty)
+    const newNames = [];
+    unnamed.forEach(i => {
+      const who = String(values[i][col['Created by'] - 1]).trim();
+      const prefix = initialsOf(who) ? 'o' + initialsOf(who) : labPrefix();
+      const name = nameLines([{ name: '' }], values.map(r => String(r[col['Name'] - 1])), prefix)[0].name;
+      values[i][col['Name'] - 1] = name;
+      newNames.push(name);
+    });
     const bad = [];
     let stats = 0;
     values.forEach((r, i) => {
@@ -603,9 +640,8 @@ function fillInMissing() {
     ['Name', SEQ, 'Length'].forEach(h => {
       sheet.getRange(CONFIG.headerRow + 1, col[h], n, 1).setValues(values.map(r => [r[col[h] - 1]]));
     });
-    if (unnamed.length) sheet.getRange(CONFIG.nextNumberCell).setValue(named.next);
     bumpDateAndVersion(sheet);
-    return { stats: stats, numbered: unnamed.length ? named.names : [], bad: bad };
+    return { stats: stats, numbered: newNames, bad: bad };
   });
   let msg = 'Updated the length of ' + result.stats + ' oligos.';
   if (result.numbered.length) msg += ' Named ' + result.numbered.length + ' that had no name (' + result.numbered[0] +
@@ -711,7 +747,7 @@ const THEME = {
   grid: '#dde6e8',
 };
 const COLUMN_WIDTHS = {
-  'Name': 150, 'Gene / target': 130, 'Purpose': 200, 'Description': 280, [SEQ]: 340, 'Length': 65, 'Order': 170,
+  'Name': 110, 'Created by': 130, 'Gene / target': 130, 'Purpose': 200, 'Description': 280, [SEQ]: 340, 'Length': 65, 'Order': 170,
 };
 const LEFT_ALIGNED = ['Name', 'Gene / target', 'Purpose', 'Description', SEQ];
 
@@ -721,12 +757,12 @@ function setupOligoSheet() {
   if (!s) {
     s = ss.insertSheet(CONFIG.oligosSheet, 0);
     s.getRange('A1').setValue(CONFIG.labName + ' lab oligo collection');
-    s.getRange('A2:H2').setValues([['Oligo prefix', CONFIG.oligoPrefix || 'oABC', 'Next number', CONFIG.firstOligoNumber,
+    s.getRange('A2:H2').setValues([['Lab oligos', CONFIG.oligoPrefix || 'oABC', '', '',
                                     'Last edited', getDateIsoFormat(), 'Version', 1]]);
     s.getRange(CONFIG.headerRow, 1, 1, OLIGO_HEADERS.length).setValues([OLIGO_HEADERS]);
   }
   formatSheet();
-  SpreadsheetApp.getActive().toast('The Oligos sheet is ready. Check the oligo prefix and next number at the top.');
+  SpreadsheetApp.getActive().toast('The Oligos sheet is ready. Check the lab oligo prefix at the top.');
 }
 
 // Adds missing columns (e.g. Description, new in this version) and moves the columns into the
@@ -819,7 +855,10 @@ function formatSheet() {
   top.setBackground(THEME.settings).setFontColor(THEME.settingsText).setFontFamily('Arial').setFontSize(10)
     .setVerticalAlignment('middle');
   s.getRange('A1').setFontSize(13).setFontWeight('bold');
-  [CONFIG.prefixCell, CONFIG.nextNumberCell, CONFIG.dateCell, CONFIG.versionCell].forEach(a1 => s.getRange(a1)
+  // Row 2: lab prefix, how names are made, last edited, version
+  s.getRange('A2').setValue('Lab oligos');
+  s.getRange('C2:D2').setValues([['Personal oligos', 'o + first & last initials + #  (oSH1, oSH2...)']]);
+  [CONFIG.prefixCell, CONFIG.dateCell, CONFIG.versionCell].forEach(a1 => s.getRange(a1)
     .setBackground('#ffffff').setFontColor('#000000').setFontWeight('bold').setHorizontalAlignment('center')
     .setBorder(true, true, true, true, null, null, THEME.valueBorder, SpreadsheetApp.BorderStyle.SOLID));
 

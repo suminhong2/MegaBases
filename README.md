@@ -35,8 +35,9 @@ Strain orders are checked against the strain collection, oligo orders against th
 - Send a plasmid to the ordering sheet (Addgene or another lab), with an email to the people who order.
 
 ## Oligo collection
-- Columns follow the lab primer list: name, gene / target, purpose, description, sequence, length,
-  plus order. Oligos pasted without a name get the next lab number (e.g. oREC1, oREC2).
+- Columns follow the lab primer list: name, created by, gene / target, purpose, description,
+  sequence, length, plus order. Oligos are named o + the maker's first and last initials + the
+  next number for those initials (Sumin Hong: oSH1, oSH2...), or oREC1, oREC2... for lab oligos.
 - Length is filled in; Tm (nearest-neighbor, same as Primer3 / Primer-BLAST) shows in the preview.
 - Paste many at once (name + sequence per line, or rows copied from the primer list), with a warning when the same sequence, or its
   reverse complement, is already in the collection.
