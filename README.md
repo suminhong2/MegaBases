@@ -28,10 +28,10 @@ is placed or arrives, and an Analysis tab with spend per grant, the total, and h
 Strain orders are checked against the strain collection, oligo orders against the oligo collection.
 
 ## Plasmid collection
-- Plasmids get the next lab number (e.g. pREC1, pREC2), with name, who made it, date frozen,
-  description, backbone, insert, resistance, source (Addgene numbers become links) and box location.
+- Columns from the lab meeting: Name, Created by, Backbone, Abx resistance, Frozen box,
+  Description, Plasmid file, Seq file. The add form suggests the next name (pREC1, pREC2...).
 - Plasmid map and sequencing files: paste a Drive link or upload the file from the form (it is saved
-  in Drive and linked). Sequencing files can be added later; the sequencing column is the last one.
+  in Drive and linked). Seq files can be added later; Seq file is the last column.
 - Send a plasmid to the ordering sheet (Addgene or another lab), with an email to the people who order.
 
 ## Oligo collection

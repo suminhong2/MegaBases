@@ -6,8 +6,8 @@ const CONFIG = {
   menuName: '🧫 Plasmid collection 🧫',
   labName: 'Wontakal',
 
-  // Plasmids are numbered prefix + number: pREC1, pREC2... These win over the cells on the
-  // Plasmids sheet; leave '' to use the cells instead.
+  // The add form suggests the next name, prefix + number: pREC1, pREC2... (you can type any
+  // other name instead). These win over the cells on the Plasmids sheet; leave '' to use the cells.
   plasmidPrefix: 'pREC',
   firstPlasmidNumber: 1,
 
@@ -34,20 +34,19 @@ const CONFIG = {
   orderSheetUrl: 'PASTE_YOUR_ORDER_SHEET_URL_HERE',
 
   // Choices offered in the forms and the sheet's dropdowns (other values can still be typed)
-  sources: ['Own lab', 'Addgene', 'Other lab', 'Company'],
   resistances: ['Ampicillin', 'Kanamycin', 'Chloramphenicol', 'Spectinomycin', 'Tetracycline', 'Gentamicin', 'Zeocin'],
 
   lockTimeoutMs: 10000,
 };
 
-// Columns of the Plasmids sheet, in order. The script finds columns by these names, so you can
-// add your own columns at the end. "Sequencing file" stays last, as agreed at the lab meeting.
+// Columns of the Plasmids sheet, in order, as agreed at the lab meeting (Seq file last).
+// The script finds columns by these names. You can add your own columns; an "Order" column,
+// if you add one, gets a link to the order each time a plasmid is sent to the order sheet.
 const PLASMID_HEADERS = [
-  'Plasmid #', 'Name', 'Created by', 'Date frozen',
-  'Description', 'Backbone', 'Insert / gene', 'Resistance', 'Source', 'Box location',
-  'Notes', 'Order', 'Plasmid file', 'Sequencing file',
+  'Name', 'Created by', 'Backbone', 'Abx resistance', 'Frozen box', 'Description',
+  'Plasmid file', 'Seq file',
 ];
-const FILE_COLUMNS = ['Plasmid file', 'Sequencing file'];
+const FILE_COLUMNS = ['Plasmid file', 'Seq file'];
 
 ////////////////////////////////////////////////////////////////////////////
 //                                Utilities                               //
@@ -115,7 +114,7 @@ function readPlasmids(sheet) {
   const values = sheet.getRange(CONFIG.headerRow + 1, 1, n, col.count).getDisplayValues();
   const out = [];
   values.forEach((r, i) => {
-    if (!r[col['Plasmid #'] - 1].trim() && !r[col['Name'] - 1].trim()) return;
+    if (!r[col['Name'] - 1].trim()) return;
     const v = {};
     PLASMID_HEADERS.forEach(h => { v[h] = r[col[h] - 1]; });
     out.push({ row: CONFIG.headerRow + 1 + i, values: v });
@@ -136,12 +135,6 @@ function bumpDateAndVersion(sheet) {
   sheet.getRange(CONFIG.dateCell).setValue(getDateIsoFormat());
   const v = sheet.getRange(CONFIG.versionCell);
   v.setValue((parseInt(v.getValue(), 10) || 0) + 1);
-}
-
-// "2026-12-03" from the form -> a date at noon (noon so time zones never move it a day)
-function toDate(text) {
-  const m = String(text || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3], 12) : '';
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -259,8 +252,7 @@ function showAddPlasmid() {
   ensurePlasmidSheet();
   const template = HtmlService.createTemplateFromFile('AddPlasmid');
   const [prefix, next] = getNumbering();
-  template.config = JSON.stringify({ sources: CONFIG.sources, resistances: CONFIG.resistances,
-                                     next: prefix + next, today: getDateIsoFormat() });
+  template.config = JSON.stringify({ resistances: CONFIG.resistances, next: prefix + next });
   SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(760).setHeight(720), 'Add a plasmid');
 }
 
@@ -275,36 +267,24 @@ function addPlasmid(data) {
   const saved = withLock(() => {
     const plasmids = readPlasmids(sheet);
     const sameName = plasmids.find(p => p.values['Name'].trim().toLowerCase() === name.toLowerCase());
-    if (sameName && !data.allowSame) {
-      throw new Error(name + ' is already in the collection as ' + sameName.values['Plasmid #'] +
-                      '. Tick "Add it anyway" to add it again.');
-    }
+    if (sameName) throw new Error(name + ' is already in the collection (row ' + sameName.row + '). Choose another name.');
     const col = getColumns(sheet);
-    const [prefix, next] = getNumbering();
-    const id = prefix + next;
-    if (plasmids.some(p => p.values['Plasmid #'].trim().toUpperCase() === id.toUpperCase())) {
-      throw new Error(id + ' already exists. Fix the next number (cell ' + CONFIG.nextNumberCell + ').');
-    }
-    const source = String(data.source || 'Own lab');
-    const sourceCell = source === 'Addgene' && addgeneUrl(data.addgene)
-      ? hyperlinkFormula(addgeneUrl(data.addgene), 'Addgene #' + String(data.addgene).replace(/[^0-9]/g, ''))
-      : source + (source === 'Other lab' && data.fromLab ? ': ' + String(data.fromLab).trim() : '');
     const v = {
-      'Plasmid #': id, 'Name': name, 'Created by': author, 'Date frozen': toDate(data.frozen),
-      'Description': String(data.description || '').trim(), 'Backbone': String(data.backbone || '').trim(),
-      'Insert / gene': String(data.insert || '').trim(), 'Resistance': String(data.resistance || '').trim(),
-      'Source': sourceCell, 'Box location': String(data.location || '').trim(),
-      'Notes': String(data.notes || '').trim(), 'Order': '', 'Plasmid file': '', 'Sequencing file': '',
+      'Name': name, 'Created by': author, 'Backbone': String(data.backbone || '').trim(),
+      'Abx resistance': String(data.resistance || '').trim(), 'Frozen box': String(data.box || '').trim(),
+      'Description': String(data.description || '').trim(), 'Plasmid file': '', 'Seq file': '',
     };
     const r = sheet.getLastRow() + 1;
     if (r > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
     const row = new Array(col.count).fill('');
     PLASMID_HEADERS.forEach(h => { row[col[h] - 1] = v[h]; });
     sheet.getRange(r, 1, 1, col.count).setValues([row]);
-    sheet.getRange(r, col['Date frozen']).setNumberFormat(DATE_FORMAT);
-    sheet.getRange(CONFIG.nextNumberCell).setValue(next + 1);
+    // A name in the numbered series (e.g. pREC12) moves the next suggestion past it
+    const [prefix, next] = getNumbering();
+    const m = name.match(new RegExp('^' + prefix.replace(/[^A-Za-z0-9]/g, '\\$&') + '(\\d+)$', 'i'));
+    if (m && Number(m[1]) >= next) sheet.getRange(CONFIG.nextNumberCell).setValue(Number(m[1]) + 1);
     bumpDateAndVersion(sheet);
-    return { id: id, row: r, col: col };
+    return { id: name, row: r, col: col };
   });
 
   // Files are saved outside the lock: uploads can take a few seconds
@@ -319,7 +299,7 @@ function addPlasmid(data) {
     }
   });
 
-  const msg = 'Added ' + saved.id + ' (' + name + ').' + (notes.length ? ' ' + notes.join(' ') : '');
+  const msg = 'Added ' + name + '.' + (notes.length ? ' ' + notes.join(' ') : '');
   SpreadsheetApp.getActive().toast(msg, 'Plasmid added', 10);
   sheet.activate();
   sheet.setActiveRange(sheet.getRange(saved.row, 1));
@@ -348,31 +328,30 @@ function showAddFiles() {
     return;
   }
   const template = HtmlService.createTemplateFromFile('AddFiles');
-  template.config = JSON.stringify({ row: p.row, id: p.values['Plasmid #'], name: p.values['Name'] });
-  SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(620).setHeight(520),
-    'Add files to ' + p.values['Plasmid #'] + (p.values['Name'] ? ' (' + p.values['Name'] + ')' : ''));
+  template.config = JSON.stringify({ row: p.row, id: p.values['Name'], name: p.values['Name'] });
+  SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(620).setHeight(520), 'Add files to ' + p.values['Name']);
 }
 
 // Called by the AddFiles form
 function addFiles(data) {
   const sheet = getPlasmids();
   const p = readPlasmids(sheet).find(x => x.row === Number(data.row));
-  if (!p || p.values['Plasmid #'] !== data.id) throw new Error('That plasmid moved (the sheet was sorted?). Close this, select it again and retry.');
+  if (!p || p.values['Name'] !== data.id) throw new Error('That plasmid moved (the sheet was sorted?). Close this, select it again and retry.');
   const col = getColumns(sheet);
   const added = [];
   FILE_COLUMNS.forEach((h, i) => {
     const key = i === 0 ? 'plasmidFile' : 'seqFile';
-    const links = collectLinks(data, key, p.values['Plasmid #']);
+    const links = collectLinks(data, key, p.values['Name']);
     if (!links.length) return;
     withLock(() => {
       const cell = sheet.getRange(p.row, col[h]);
       writeLinks(cell, readLinks(cell).concat(links));
       bumpDateAndVersion(sheet);
     });
-    added.push(links.length + ' ' + h.toLowerCase() + (links.length > 1 ? 's' : ''));
+    added.push(links.length + ' ' + (i === 0 ? 'plasmid file' : 'sequencing file') + (links.length > 1 ? 's' : ''));
   });
   if (!added.length) throw new Error('Paste a link or choose a file first.');
-  const msg = 'Added ' + added.join(' and ') + ' to ' + p.values['Plasmid #'] + '.';
+  const msg = 'Added ' + added.join(' and ') + ' to ' + p.values['Name'] + '.';
   SpreadsheetApp.getActive().toast(msg, 'Files added', 8);
   return msg;
 }
@@ -418,14 +397,13 @@ function showOrderPlasmid() {
   const p = selectedPlasmid();
   let prefill = { row: '', id: '', name: '', vendor: 'Addgene', catalog: '', link: '' };
   if (p) {
-    const sheet = getPlasmids();
-    const sourceCell = sheet.getRange(p.row, getColumns(sheet)['Source']);
-    const sourceText = p.values['Source'];
-    const addgene = (sourceText.match(/addgene\D*(\d+)/i) || [])[1] || '';
+    // "Addgene #19359" written in the description fills in the Addgene number
+    const text = p.values['Description'];
+    const addgene = (text.match(/addgene\D{0,3}(\d+)/i) || [])[1] || '';
     prefill = {
-      row: p.row, id: p.values['Plasmid #'], name: p.values['Name'],
-      vendor: /addgene/i.test(sourceText) ? 'Addgene' : (/company/i.test(sourceText) ? 'Company' : 'Other lab'),
-      catalog: addgene, link: addgeneUrl(addgene) || (readLinks(sourceCell)[0] || {}).url || '',
+      row: p.row, id: p.values['Name'], name: p.values['Name'],
+      vendor: addgene || /addgene/i.test(text) ? 'Addgene' : 'Other lab',
+      catalog: addgene, link: addgeneUrl(addgene),
     };
   }
   const template = HtmlService.createTemplateFromFile('OrderPlasmid');
@@ -495,10 +473,12 @@ function submitPlasmidOrder(data) {
     lock.releaseLock();
   }
 
-  // Order column on the Plasmids sheet: clickable order number
-  if (row && data.id) {
-    const p = readPlasmids(sheet).find(x => x.row === row && x.values['Plasmid #'] === data.id);
-    if (p) sheet.getRange(row, getColumns(sheet)['Order']).setFormula(
+  // Order column on the Plasmids sheet, if you added one: clickable order number
+  const orderCol = sheet.getRange(CONFIG.headerRow, 1, 1, Math.max(sheet.getLastColumn(), 1))
+    .getDisplayValues()[0].map(h => h.trim()).indexOf('Order') + 1;
+  if (row && data.id && orderCol) {
+    const p = readPlasmids(sheet).find(x => x.row === row && x.values['Name'] === data.id);
+    if (p) sheet.getRange(row, orderCol).setFormula(
       hyperlinkFormula(book.getUrl() + '#gid=' + orders.getSheetId(), id + ' requested ' + getDateIsoFormat()));
   }
 
@@ -541,39 +521,30 @@ function goToLastLine() {
   SpreadsheetApp.setActiveRange(sheet.getRange(Math.max(1, sheet.getLastRow()), 1));
 }
 
-// Sorts by plasmid number (pREC2 before pREC10). Rows without a number go to the bottom.
-function sortByNumber() {
+// Sorts by name, with numbers in order (pREC2 before pREC10)
+function sortByName() {
   const sheet = getPlasmids();
   const col = getColumns(sheet);
   const n = sheet.getLastRow() - CONFIG.headerRow;
   if (n < 2) return;
   withLock(() => {
-    // Sort on a temporary helper column holding the number part, then remove it
+    // Sort on two temporary helper columns (letters, then the number at the end), then clear them
     const helper = col.count + 1;
-    if (helper > sheet.getMaxColumns()) sheet.insertColumnAfter(sheet.getMaxColumns());
-    const ids = sheet.getRange(CONFIG.headerRow + 1, col['Plasmid #'], n, 1).getDisplayValues();
-    sheet.getRange(CONFIG.headerRow + 1, helper, n, 1)
-      .setValues(ids.map(r => { const m = r[0].match(/(\d+)\s*$/); return [m ? Number(m[1]) : 1e9]; }));
-    sheet.getRange(CONFIG.headerRow + 1, 1, n, helper).sort({ column: helper, ascending: true });
-    sheet.getRange(CONFIG.headerRow + 1, helper, n, 1).clearContent();
+    const need = helper + 1 - sheet.getMaxColumns();
+    if (need > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), need);
+    const names = sheet.getRange(CONFIG.headerRow + 1, col['Name'], n, 1).getDisplayValues();
+    sheet.getRange(CONFIG.headerRow + 1, helper, n, 2).setValues(names.map(r => {
+      const name = r[0].trim();
+      const m = name.match(/^(.*?)(\d+)$/);
+      return m ? [m[1].toLowerCase() || ' ', Number(m[2])] : [name.toLowerCase() || '~', 0];
+    }));
+    sheet.getRange(CONFIG.headerRow + 1, 1, n, helper + 1)
+      .sort([{ column: helper, ascending: true }, { column: helper + 1, ascending: true }]);
+    sheet.getRange(CONFIG.headerRow + 1, helper, n, 2).clearContent();
   });
   sheet.activate();
   sheet.setActiveRange(sheet.getRange(CONFIG.headerRow + 1, 1));
-  SpreadsheetApp.getActive().toast('Sorted by plasmid number');
-}
-
-function sortNewestFrozenFirst() { sortByFrozen(false); }
-
-function sortByFrozen(ascending) {
-  const sheet = getPlasmids();
-  const col = getColumns(sheet);
-  const n = sheet.getLastRow() - CONFIG.headerRow;
-  if (n < 2) return;
-  withLock(() => sheet.getRange(CONFIG.headerRow + 1, 1, n, col.count)
-    .sort([{ column: col['Date frozen'], ascending: ascending }, { column: col['Plasmid #'], ascending: ascending }]));
-  sheet.activate();
-  sheet.setActiveRange(sheet.getRange(CONFIG.headerRow + 1, 1));
-  SpreadsheetApp.getActive().toast('Newest frozen first');
+  SpreadsheetApp.getActive().toast('Sorted by name');
 }
 
 // Copies the whole spreadsheet into the backup folder
@@ -626,11 +597,10 @@ const THEME = {
   grid: '#dde6e8',
 };
 const COLUMN_WIDTHS = {
-  'Plasmid #': 85, 'Name': 180, 'Created by': 120, 'Date frozen': 95,
-  'Description': 300, 'Backbone': 120, 'Insert / gene': 150, 'Resistance': 110, 'Source': 120, 'Box location': 110,
-  'Notes': 240, 'Order': 170, 'Plasmid file': 200, 'Sequencing file': 220,
+  'Name': 160, 'Created by': 120, 'Backbone': 130, 'Abx resistance': 120, 'Frozen box': 120,
+  'Description': 340, 'Plasmid file': 220, 'Seq file': 240,
 };
-const LEFT_ALIGNED = ['Name', 'Created by', 'Description', 'Backbone', 'Insert / gene', 'Notes', 'Plasmid file', 'Sequencing file'];
+const LEFT_ALIGNED = ['Name', 'Created by', 'Backbone', 'Description', 'Plasmid file', 'Seq file'];
 
 function setupPlasmidSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -649,9 +619,17 @@ function setupPlasmidSheet() {
 function formatSheet() {
   const s = getPlasmids();
   const header = CONFIG.headerRow;
-  // Put back the column names if the row is empty, and add any missing ones at the end
+  // Put back the column names if the row is empty, and add any missing ones at the end.
+  // A sheet with no plasmids yet just gets the current column names (e.g. one made by an
+  // earlier version of this script).
   const current = s.getRange(header, 1, 1, Math.max(s.getLastColumn(), 1)).getDisplayValues()[0].map(h => h.trim());
-  if (current.every(h => !h)) {
+  const empty = s.getLastRow() <= header;
+  if (empty && current.join('|') !== PLASMID_HEADERS.join('|')) {
+    if (s.getFilter()) s.getFilter().remove();
+    s.getRange(header, 1, 1, Math.max(current.length, PLASMID_HEADERS.length)).clearContent().clearDataValidations();
+    s.getRange(header + 1, 1, Math.max(s.getMaxRows() - header, 1), Math.max(current.length, PLASMID_HEADERS.length)).clearDataValidations();
+    s.getRange(header, 1, 1, PLASMID_HEADERS.length).setValues([PLASMID_HEADERS]);
+  } else if (current.every(h => !h)) {
     s.getRange(header, 1, 1, PLASMID_HEADERS.length).setValues([PLASMID_HEADERS]);
   } else {
     const missing = PLASMID_HEADERS.filter(h => current.indexOf(h) === -1);
@@ -688,13 +666,14 @@ function formatSheet() {
   body.setHorizontalAlignment('center')
     .setBorder(null, null, true, null, null, true, THEME.grid, SpreadsheetApp.BorderStyle.SOLID);
   LEFT_ALIGNED.forEach(h => s.getRange(header + 1, col[h], rows, 1).setHorizontalAlignment('left'));
-  s.getRange(header + 1, col['Plasmid #'], rows, 1).setFontWeight('bold');
-  s.getRange(header + 1, col['Date frozen'], rows, 1).setNumberFormat(DATE_FORMAT);
-  s.getRange(header + 1, col['Resistance'], rows, 1)
+  s.getRange(header + 1, col['Name'], rows, 1).setFontWeight('bold');
+  s.getRange(header + 1, col['Abx resistance'], rows, 1)
     .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.resistances, true).setAllowInvalid(true).build());
+  const filter = s.getFilter();
+  if (filter && filter.getRange().getLastColumn() < nCols) filter.remove();
   if (!s.getFilter()) table.createFilter();
   s.setFrozenRows(header);
-  s.setFrozenColumns(2);
+  s.setFrozenColumns(1);
   PLASMID_HEADERS.forEach(h => s.setColumnWidth(col[h], COLUMN_WIDTHS[h] || 120));
 }
 
@@ -708,8 +687,7 @@ function onOpen() {
     .addItem('Order a plasmid (Addgene / other labs)', 'startOrderPlasmid')
     .addSeparator()
     .addItem('Go to the last line', 'goToLastLine')
-    .addItem('Sort by plasmid number', 'sortByNumber')
-    .addItem('Sort newest frozen first', 'sortNewestFrozenFirst')
+    .addItem('Sort by name', 'sortByName')
     .addSeparator()
     .addItem('Create a backup now', 'createBackupFromMenu')
     .addItem('Turn on weekly backups', 'setupWeeklyBackupFromMenu')

@@ -44,12 +44,13 @@ Flow: *Request an order* → orderers are emailed → mark the row **Ordered** (
 4. Reload and run **🧫 Plasmid collection 🧫 → Set up a blank plasmid sheet**, then
    **Turn on weekly backups**.
 
-Columns: Plasmid #, Name, Created by, Date frozen, Description, Backbone, Insert / gene, Resistance,
-Source, Box location, Notes, Order, Plasmid file, Sequencing file (always last).
+Columns: Name, Created by, Backbone, Abx resistance, Frozen box, Description, Plasmid file, Seq file.
+The add form fills in the next free name (prefix + number), which you can change. Add an **Order**
+column yourself if you want each order linked on the plasmid's row.
 
 Menu: add a plasmid (with map / sequencing files as Drive links or uploads), add files to the
 selected plasmid later, order a plasmid (Addgene / other labs) into the ordering sheet, sort by
-number or date frozen, backup (now and weekly), format.
+name, backup (now and weekly), format.
 
 ## Oligo collection (`oligo-collection/`)
 1. Make a **separate** Google Sheet, open **Extensions → Apps Script**.
