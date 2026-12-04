@@ -61,7 +61,10 @@ name, backup (now and weekly), format.
 4. Reload and run **🧬 Oligo collection 🧬 → Set up a blank oligo sheet**, then
    **Turn on weekly backups**.
 
-Columns: Name, Created by, Gene / target, Purpose, Description, Sequence, Length, Order.
+Columns: Name, Created by, Gene / target, Purpose, Description, Sequence, Length, Product size, Order.
+Add oligos asks, in order: created by, initials, gene / target, purpose, description, sequences
+(one per line, no names needed) and product size. It warns when the initials are already used by
+someone else.
 Names: o + first and last initials + the next number for those initials (oSH1, oSH2...); tick
 "Lab oligo" in the add form for the lab prefix (oREC1...). Initials can be typed in when two people share them. Updating from an
 earlier version: paste the new `Code.gs`, `AddOligos` and `FindOligo`, reload, and run

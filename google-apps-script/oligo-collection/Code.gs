@@ -37,7 +37,7 @@ const CONFIG = {
 // Columns of the Oligos sheet, as in the lab primer list, plus Order (a link to the order
 // request) and who made it. The script finds columns by these names. Length is filled in by the script.
 const OLIGO_HEADERS = [
-  'Name', 'Created by', 'Gene / target', 'Purpose', 'Description', "Sequence (5'→3')", 'Length', 'Order',
+  'Name', 'Created by', 'Gene / target', 'Purpose', 'Description', "Sequence (5'→3')", 'Length', 'Product size', 'Order',
 ];
 const SEQ = "Sequence (5'→3')";
 // Columns an earlier version of this script made. "Format the sheet" deletes them (it asks first
@@ -135,6 +135,24 @@ function prefixFor(data) {
   return 'o' + initials;
 }
 
+// Who uses each set of initials, from the names and Created by on the sheet: { SH: ['Sumin Hong'] }.
+// The lab prefix counts as the lab's.
+function initialsOwners() {
+  const owners = {};
+  const lab = labPrefix().replace(/^o/, '').toUpperCase();
+  owners[lab] = [CONFIG.labName + ' lab (lab oligos)'];
+  readOligos(getOligos()).forEach(o => {
+    const m = o.values['Name'].trim().match(/^o([A-Za-z]{1,5})\d+$/);
+    const who = o.values['Created by'].trim();
+    if (!m || !who) return;
+    const k = m[1].toUpperCase();
+    if (k === lab) return;
+    owners[k] = owners[k] || [];
+    if (!owners[k].some(n => n.toLowerCase() === who.toLowerCase())) owners[k].push(who);
+  });
+  return owners;
+}
+
 // Names already in the series: o + 1-5 letters + number (oSH12, oREC3)
 const SERIES_NAME = /^o[A-Za-z]{1,5}\d+$/;
 
@@ -224,7 +242,7 @@ function startAddOligos() {
   const template = HtmlService.createTemplateFromFile('AddOligos');
   template.config = JSON.stringify({ scales: CONFIG.scales, purifications: CONFIG.purifications,
                                      vendor: CONFIG.defaultVendor, orderSheet: !!orderSheetUrl(),
-                                     labPrefix: labPrefix() });
+                                     labPrefix: labPrefix(), owners: initialsOwners() });
   SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(760).setHeight(720), 'Add oligos');
 }
 
@@ -332,6 +350,12 @@ function addOligos(data) {
   const order = data.order === true || data.order === 'on' || data.order === 'true';
   if (order) checkOrderFields(data);
   const prefix = prefixFor(data);
+  const lab = data.lab === true || data.lab === 'on' || data.lab === 'true';
+  if (!lab && !data.confirmInitials) {
+    const others = (initialsOwners()[prefix.slice(1).toUpperCase()] || []).filter(n => n.toLowerCase() !== author.toLowerCase());
+    if (others.length) throw new Error(prefix + ' is already used by ' + others.join(', ') +
+      '. Change your initials, or tick "They are mine" if you are the same person.');
+  }
 
   const sheet = getOligos();
   const added = withLock(() => {
@@ -358,7 +382,7 @@ function addOligos(data) {
         'Gene / target': l.target || String(data.target || '').trim(),
         'Purpose': l.purpose || String(data.purpose || '').trim(),
         'Description': withLabel(named[i].label, l.description || String(data.description || '').trim()),
-        [SEQ]: l.sequence, 'Length': l.sequence.length, 'Order': '',
+        [SEQ]: l.sequence, 'Length': l.sequence.length, 'Product size': String(data.product || '').trim(), 'Order': '',
       };
       const row = new Array(col.count).fill('');
       OLIGO_HEADERS.forEach(h => { row[col[h] - 1] = v[h]; });
@@ -747,7 +771,7 @@ const THEME = {
   grid: '#dde6e8',
 };
 const COLUMN_WIDTHS = {
-  'Name': 110, 'Created by': 130, 'Gene / target': 130, 'Purpose': 200, 'Description': 280, [SEQ]: 340, 'Length': 65, 'Order': 170,
+  'Name': 110, 'Created by': 130, 'Product size': 130, 'Gene / target': 130, 'Purpose': 200, 'Description': 280, [SEQ]: 340, 'Length': 65, 'Order': 170,
 };
 const LEFT_ALIGNED = ['Name', 'Gene / target', 'Purpose', 'Description', SEQ];
 
