@@ -595,7 +595,7 @@ function htmlToText(html) {
     .trim();
 }
 
-// Called from the "Look up on CGC" button. Returns null if the CGC has no such strain.
+// Used by lookupStrain and the order form. Returns null if the CGC has no such strain.
 // Reads the "Strain Information" table: Name / Species / Genotype / Description / Mutagen / Made by / Laboratory
 function lookupCgcStrain(strainName) {
   const name = String(strainName || '').trim();
@@ -623,6 +623,105 @@ function lookupCgcStrain(strainName) {
     madeBy: fields['made by'] || '',
     lab: fields['laboratory'] || '',
     url: 'https://cgc.umn.edu/strain/' + name,
+  };
+}
+
+////////////////////////////////////////////////////////////////////////////
+//   Looking up strains and alleles in WormBase data, through the public  //
+//   Alliance of Genome Resources API (alliancegenome.org, no key needed)  //
+////////////////////////////////////////////////////////////////////////////
+// WormBase's own REST API (rest.wormbase.org) sits behind a bot check that blocks
+// Google's servers, so WormBase data is read from the Alliance, which mirrors it.
+
+function allianceSearchUrl(query, category) {
+  return 'https://www.alliancegenome.org/api/search?q=' + encodeURIComponent(query) +
+         '&category=' + category + '&limit=10';
+}
+
+function allianceResults(response) {
+  if (response.getResponseCode() !== 200) return [];
+  try {
+    return JSON.parse(response.getContentText()).results || [];
+  } catch (e) {
+    return [];
+  }
+}
+
+// The WormBase record of a C. elegans strain, or null. Strains outside the CGC
+// (e.g. NBRP's FX strains or other labs' strains) are often in WormBase too.
+function findWormbaseStrain(strainName) {
+  const name = String(strainName || '').trim();
+  const response = UrlFetchApp.fetch(allianceSearchUrl(name, 'model_search_result'), { muteHttpExceptions: true });
+  const hit = allianceResults(response).find(r =>
+    String(r.name || '').toLowerCase() === name.toLowerCase() && /^WB:WBStrain/.test(r.id || ''));
+  if (!hit) return null;
+  const id = hit.id.replace(/^WB:/, '');
+  return { name: hit.name, id: id, url: 'https://wormbase.org/species/c_elegans/strain/' + id };
+}
+
+// Allele names in a genotype: daf-2(e1370) III; unc-119(ed3) -> ['e1370', 'ed3']
+function allelesInGenotype(genotype) {
+  const found = [];
+  (String(genotype || '').match(/\(([^)]*)\)/g) || []).forEach(group => {
+    (group.match(/\b[a-z]{1,4}\d+[a-z]*\b/g) || []).forEach(a => {
+      if (found.indexOf(a) === -1) found.push(a);
+    });
+  });
+  return found.slice(0, 8);
+}
+
+// Gene, mutation type, effect and DNA change for each allele in a genotype (C. elegans only).
+// Alleles the Alliance doesn't know are left out.
+function lookupAlleles(genotype) {
+  const names = allelesInGenotype(genotype);
+  if (!names.length) return [];
+  const responses = UrlFetchApp.fetchAll(names.map(a => ({
+    url: allianceSearchUrl(a, 'allele_search_result'), muteHttpExceptions: true,
+  })));
+  const clean = list => (list || []).map(s => String(s).replace(/ \(Cel\)$/, '').replace(/_/g, ' '));
+  const alleles = [];
+  responses.forEach((response, i) => {
+    const hit = allianceResults(response).find(r =>
+      r.symbol === names[i] && r.species === 'Caenorhabditis elegans');
+    if (!hit) return;
+    alleles.push({
+      allele: names[i],
+      gene: clean(hit.genes).join(', '),
+      type: clean(hit.variantType).join(', '),
+      effect: clean(hit.molecularConsequence).filter(c => !/non coding transcript/.test(c)).join(', '),
+      change: (hit.variants || []).slice(0, 2).join(', '),
+      url: 'https://wormbase.org/species/c_elegans/variation/' + String(hit.id).replace(/^WB:/, ''),
+    });
+  });
+  return alleles;
+}
+
+// One line per allele, e.g. "daf-2(e1370): point mutation, missense variant, NC_003281.10:g.3000442G>A"
+function alleleSummary(alleles) {
+  return alleles.map(a => (a.gene ? a.gene + '(' + a.allele + ')' : a.allele) + ': ' +
+    [a.type, a.effect, a.change].filter(String).join(', ')).join('\n');
+}
+
+// Called from the "Look up" button in the Add an existing strain form.
+// The CGC strain page gives the genotype and description; WormBase data (through the Alliance)
+// says whether WormBase knows the strain, and adds the gene, mutation and DNA change of each allele.
+// Returns null when neither has the strain.
+function lookupStrain(strainName) {
+  const name = String(strainName || '').trim();
+  if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw new Error('Type a strain name like CB1370 first.');
+  let cgc = null, wormbase = null, alleles = [];
+  try { cgc = lookupCgcStrain(name); } catch (e) { console.log('CGC lookup failed: ' + e); }
+  try { wormbase = findWormbaseStrain(name); } catch (e) { console.log('WormBase lookup failed: ' + e); }
+  if (!cgc && !wormbase) return null;
+  if (cgc) {
+    try { alleles = lookupAlleles(cgc.genotype); } catch (e) { console.log('Allele lookup failed: ' + e); }
+  }
+  return {
+    name: (cgc && cgc.name) || (wormbase && wormbase.name) || name,
+    cgc: cgc,
+    wormbaseUrl: wormbase ? wormbase.url : '',
+    alleles: alleles,
+    alleleSummary: alleleSummary(alleles),
   };
 }
 
