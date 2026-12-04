@@ -6,8 +6,10 @@ const CONFIG = {
   requestsSheet: 'Requests',
   prefixesSheet: 'Prefixes',   // list of strain name prefixes (OH, SH...) and whose they are
   returnsSheet: 'Returns',
-  // Open the backup folder in Drive and copy the id from the URL
-  backupsFolderId: 'PASTE_YOUR_DRIVE_FOLDER_ID_HERE',
+  // Backups go to a "<this sheet's name> backups" folder that the script makes next to this
+  // spreadsheet. To use a folder of your own instead, paste its id from its address
+  // (drive.google.com/drive/folders/THIS_PART_IS_THE_ID); leave '' for the automatic folder.
+  backupsFolderId: '',
   menuName: '🪱 Worm collection 🪱',
 
   // Your lab's codes. These win over the cells below; leave '' to use the cells instead.
@@ -163,12 +165,35 @@ function accessDateAndVersion(increment) {
 
 // Menu "Turn on weekly backups" (or run setupWeeklyBackupTrigger once from the editor)
 // saves a copy every week; you can also attach createBackup to a trigger yourself.
+// The backup folder: the one in CONFIG.backupsFolderId, or else a "<sheet name> backups" folder
+// next to this spreadsheet, made the first time and remembered after that.
+function getBackupFolder() {
+  const id = String(CONFIG.backupsFolderId || '').trim();
+  if (id && !/PASTE_YOUR/.test(id)) return DriveApp.getFolderById(id);
+  const props = PropertiesService.getDocumentProperties();
+  const saved = props.getProperty('backupsFolderId');
+  if (saved) {
+    try {
+      const f = DriveApp.getFolderById(saved);
+      if (!f.isTrashed()) return f;
+    } catch (e) { /* deleted: make a new one below */ }
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const parents = DriveApp.getFileById(ss.getId()).getParents();
+  const parent = parents.hasNext() ? parents.next() : DriveApp.getRootFolder();
+  const name = ss.getName() + ' backups';
+  const found = parent.getFoldersByName(name);
+  const folder = found.hasNext() ? found.next() : parent.createFolder(name);
+  props.setProperty('backupsFolderId', folder.getId());
+  return folder;
+}
+
 function createBackup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const version = accessDateAndVersion(false)[1];
   const saveName = ss.getName() + '_backup_' + getDateIsoFormat() + '_v' + version;
   console.log(saveName);
-  DriveApp.getFileById(ss.getId()).makeCopy(saveName, DriveApp.getFolderById(CONFIG.backupsFolderId));
+  DriveApp.getFileById(ss.getId()).makeCopy(saveName, getBackupFolder());
   return saveName;
 }
 
@@ -189,13 +214,16 @@ function setupWeeklyBackupTrigger() {
 
 // Menu version: checks the backup folder first
 function setupWeeklyBackupFromMenu() {
+  let folder;
   try {
-    DriveApp.getFolderById(CONFIG.backupsFolderId);
+    folder = getBackupFolder();
   } catch (e) {
-    SpreadsheetApp.getUi().alert('Set backupsFolderId at the top of Code.gs to a Drive folder you can edit, save, and try again.');
+    SpreadsheetApp.getUi().alert('Could not open the backup folder (' + e.message + '). Check backupsFolderId at the top of ' +
+      'Code.gs, or set it to \'\' to use a folder the script makes for you.');
     return;
   }
   setupWeeklyBackupTrigger();
+  SpreadsheetApp.getActive().toast('Backups go to the Drive folder "' + folder.getName() + '".', 'Backup folder', 5);
   SpreadsheetApp.getActive().toast('A backup will be saved every Sunday around 2 AM.', 'Weekly backups on', 8);
 }
 

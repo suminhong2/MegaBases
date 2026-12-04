@@ -5,8 +5,9 @@
 2. Replace the contents of `Code.gs` with [`strain-collection/Code.gs`](strain-collection/Code.gs).
 3. Add four HTML files (**+ → HTML**, name them without `.html`): `AddNewStrain`, `AddExternalStrain`,
    `OrderStrain`, `Styles`, and paste each file's contents.
-4. At the top of `Code.gs`, set `backupsFolderId` (a Drive folder for backups), `labCode`,
-   `alleleCode`, `labName` and, optionally, `orderSheetUrl` (the ordering sheet's address).
+4. At the top of `Code.gs`, set `labCode`, `alleleCode`, `labName` and, optionally,
+   `orderSheetUrl` (the ordering sheet's address). Leave `backupsFolderId` as `''`: the first
+   backup makes a "<sheet name> backups" folder next to the spreadsheet (or paste a folder id to use your own).
 5. Save, reload the sheet, and run **🪱 Worm collection 🪱 → Set up blank collection sheets**.
    Approve the permissions (Advanced → Go to … (unsafe) → Allow: it's your own script).
 6. Run **🪱 Worm collection 🪱 → Turn on weekly backups** (a copy every Sunday around 2 AM).
@@ -39,7 +40,8 @@ Flow: *Request an order* → orderers are emailed → mark the row **Ordered** (
 2. Paste [`plasmid-collection/Code.gs`](plasmid-collection/Code.gs), and add the HTML files
    `AddPlasmid`, `AddFiles`, `OrderPlasmid` and `Styles`.
 3. At the top of `Code.gs`, set `labName`, `plasmidPrefix` (e.g. `pABC`), `firstPlasmidNumber`,
-   `backupsFolderId` and, optionally, `orderSheetUrl` and `plasmidFilesFolderId` (where uploaded
+   and, optionally, `orderSheetUrl`, `backupsFolderId` (empty = an automatic "<sheet name> backups"
+   folder next to the sheet) and `plasmidFilesFolderId` (where uploaded
    maps and sequencing files go; empty = a "Plasmid files" folder next to the sheet).
 4. Reload and run **🧫 Plasmid collection 🧫 → Set up a blank plasmid sheet**, then
    **Turn on weekly backups**.
@@ -57,7 +59,8 @@ name, backup (now and weekly), format.
 2. Paste [`oligo-collection/Code.gs`](oligo-collection/Code.gs), and add the HTML files `AddOligos`,
    `FindOligo`, `OrderOligos` and `Styles`.
 3. At the top of `Code.gs`, set `labName`, `oligoPrefix` (lab oligos, e.g. `oABC`) and,
-   optionally, `orderSheetUrl` and `backupsFolderId`.
+   optionally, `orderSheetUrl` and `backupsFolderId` (empty = an automatic "<sheet name> backups"
+   folder next to the sheet).
 4. Reload and run **🧬 Oligo collection 🧬 → Set up a blank oligo sheet**, then
    **Turn on weekly backups**.
 
