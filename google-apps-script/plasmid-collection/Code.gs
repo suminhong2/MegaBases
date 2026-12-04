@@ -230,7 +230,33 @@ function include(filename) {
   return HtmlService.createHtmlOutputFromFile(filename).getContent();
 }
 
-function startAddPlasmid() {
+// Menu items run through this, so a problem shows as a message saying what to fix
+// instead of Google's "Script ... experienced an error".
+function fromMenu(fn) {
+  try {
+    fn();
+  } catch (e) {
+    let msg = e.message || String(e);
+    const file = msg.match(/No HTML file named (\w+)/i);
+    if (file) {
+      msg = 'The Apps Script project has no HTML file called "' + file[1] + '". In Extensions > Apps Script, ' +
+            'add it with + > HTML, name it exactly ' + file[1] + ' (no .html), paste its contents and save. ' +
+            'This script needs AddPlasmid, AddFiles, OrderPlasmid and Styles.';
+    }
+    SpreadsheetApp.getUi().alert('Something needs fixing', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  }
+}
+
+// The Plasmids sheet, made (with its column names) the first time it is needed
+function ensurePlasmidSheet() {
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.plasmidsSheet)) setupPlasmidSheet();
+  return getPlasmids();
+}
+
+function startAddPlasmid() { fromMenu(showAddPlasmid); }
+
+function showAddPlasmid() {
+  ensurePlasmidSheet();
   const template = HtmlService.createTemplateFromFile('AddPlasmid');
   const [prefix, next] = getNumbering();
   template.config = JSON.stringify({ sources: CONFIG.sources, resistances: CONFIG.resistances,
@@ -313,7 +339,9 @@ function selectedPlasmid() {
   return readPlasmids(sheet).find(p => p.row === r) || null;
 }
 
-function startAddFiles() {
+function startAddFiles() { fromMenu(showAddFiles); }
+
+function showAddFiles() {
   const p = selectedPlasmid();
   if (!p) {
     SpreadsheetApp.getUi().alert('Select a plasmid row on the "' + CONFIG.plasmidsSheet + '" sheet first.');
@@ -384,7 +412,9 @@ function getOrderFormInfo() {
 }
 
 // Opens the order form, filled in from the selected plasmid row (if any)
-function startOrderPlasmid() {
+function startOrderPlasmid() { fromMenu(showOrderPlasmid); }
+
+function showOrderPlasmid() {
   const p = selectedPlasmid();
   let prefill = { row: '', id: '', name: '', vendor: 'Addgene', catalog: '', link: '' };
   if (p) {
