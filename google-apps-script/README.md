@@ -48,6 +48,9 @@ Columns: Name, Created by, Backbone, Abx resistance, Frozen box, Description, Pl
 The add form fills in the next free name (prefix + number), which you can change. Add an **Order**
 column yourself if you want each order linked on the plasmid's row.
 
+Order emails go to the people chosen with **Set who gets order emails** (or, if nobody is set,
+the orderers in the order sheet's Settings tab).
+
 Menu: add a plasmid (with map / sequencing files as Drive links or uploads), add files to the
 selected plasmid later, order a plasmid (Addgene / other labs) into the ordering sheet, sort by
 name, backup (now and weekly), format.
@@ -73,6 +76,9 @@ Record date, Modifications, Scale, Purification, Vendor, Box location, Concentra
 oligo without a name keeps its old Oligo # as its name. Columns you added yourself are kept.
 5. To bring in an old list, paste it under the column names and run
    **Fill in length and names (after pasting oligos in)**.
+
+Order emails go to the people chosen with **Set who gets order emails** (or, if nobody is set,
+the orderers in the order sheet's Settings tab).
 
 Menu: add oligos (paste many, preview, optional order), find an oligo (name, gene or sequence on
 either strand), order the selected oligos, reverse complement, sort, backup, format.

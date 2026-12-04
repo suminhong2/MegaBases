@@ -23,6 +23,10 @@ const CONFIG = {
   // Link to your lab's ORDER sheet (the separate ordering Google Sheet). Paste its whole
   // address from the browser bar. Used when you ask for oligos to be ordered.
   orderSheetUrl: 'PASTE_YOUR_ORDER_SHEET_URL_HERE',
+  // Who gets an email when an order is requested from this sheet, e.g. ['manager@university.edu'].
+  // Easier: use the menu item "Set who gets order emails". When nobody is set here or there,
+  // the email goes to the people who place orders, listed in the order sheet's Settings tab.
+  orderNotifyEmails: [],
   defaultVendor: 'IDT',
   scales: ['25 nmol', '100 nmol', '250 nmol', '1 µmol'],
   purifications: ['Standard desalting', 'HPLC', 'PAGE'],
@@ -598,14 +602,44 @@ function sendToOrderSheet(oligos, data) {
   return (ids.length > 1 ? ids[0] + ' to ' + ids[ids.length - 1] : ids[0]) + ' sent to the order sheet. ' + mail;
 }
 
+// Addresses from Code.gs plus any set with the menu item "Set who gets order emails"
+function getOrderNotifyEmails() {
+  const saved = PropertiesService.getDocumentProperties().getProperty('orderNotifyEmails') || '';
+  return (CONFIG.orderNotifyEmails || []).concat(saved.split(','))
+    .map(e => String(e).trim()).filter(e => isEmail(e))
+    .filter((e, i, arr) => arr.indexOf(e) === i);
+}
+
+// Menu item: type the addresses that get an email for each order request
+function setOrderNotifyEmails() {
+  const ui = SpreadsheetApp.getUi();
+  const props = PropertiesService.getDocumentProperties();
+  const current = props.getProperty('orderNotifyEmails') || '';
+  const res = ui.prompt('Who gets order emails?',
+    'Email addresses, separated by commas. Leave empty to email the people who place orders ' +
+    '(the order sheet\'s Settings tab) instead.\nNow: ' + (current || 'the order sheet\'s orderers'),
+    ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  const list = res.getResponseText().split(',').map(e => e.trim()).filter(e => e !== '');
+  const bad = list.filter(e => !isEmail(e));
+  if (bad.length) {
+    ui.alert('These don\'t look like email addresses: ' + bad.join(', ') + '. Nothing was changed.');
+    return;
+  }
+  props.setProperty('orderNotifyEmails', list.join(','));
+  SpreadsheetApp.getActive().toast(list.length ? 'Order emails go to: ' + list.join(', ')
+    : 'Order emails go to the people listed in the order sheet\'s Settings tab.');
+}
+
 function emailOrderers(book, orders, oligos, ids, v, scale, purification, notes) {
   const settings = book.getSheetByName(ORDER_SHEET.settings);
-  const to = [];
-  if (settings && settings.getLastRow() > 2) {
+  // The people chosen with "Set who gets order emails"; otherwise the order sheet's orderers
+  const to = getOrderNotifyEmails();
+  if (!to.length && settings && settings.getLastRow() > 2) {
     settings.getRange(3, 6, settings.getLastRow() - 2, 1).getDisplayValues()
       .forEach(r => { if (isEmail(r[0].trim())) to.push(r[0].trim()); });
   }
-  if (!to.length) return 'No email sent: add the people who place orders in the order sheet\'s Settings tab.';
+  if (!to.length) return 'No email sent: choose who gets order emails (menu: Set who gets order emails).';
   // Name <tab> sequence: pastes straight into IDT's bulk input
   const list = oligos.map(o => o.id + (o.name ? '_' + o.name : '') + '\t' + o.sequence).join('\n');
   try {
@@ -919,6 +953,7 @@ function onOpen() {
     .addItem('Add oligos', 'startAddOligos')
     .addItem('Find an oligo (name, gene or sequence)', 'startFindOligo')
     .addItem('Order the selected oligos', 'startOrderSelected')
+    .addItem('Set who gets order emails', 'setOrderNotifyEmails')
     .addItem('Reverse complement of the selected oligo', 'showReverseComplement')
     .addSeparator()
     .addItem('Go to the last line', 'goToLastLine')
