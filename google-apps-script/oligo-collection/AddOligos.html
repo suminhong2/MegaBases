@@ -7,7 +7,7 @@
 <body>
   <form id="form" class="grid" onsubmit="submitForm(event)">
     <div class="full">
-      <label for="lines">Oligos <span class="hint">one per line: name, then sequence 5'→3' (tab, comma or space between). Paste straight from Excel or a primer design tool. Rows copied from the lab primer list (name, gene / target, purpose, description, sequence, length) fill in those columns too.</span></label>
+      <label for="lines">Oligos <span class="hint">one per line: name, then sequence 5'→3' (tab, comma or space between). Paste straight from Excel or a primer design tool. Lines without a name get the next number (e.g. oREC12). Rows copied from the lab primer list (name, gene / target, purpose, description, sequence, length) fill in those columns too.</span></label>
       <textarea id="lines" name="lines" class="seq" required placeholder="unc-54_F	ATGTCTGCCAACCAAACAAG&#10;unc-54_R	TTAGAGACGTTCGACCTTGG"></textarea>
     </div>
     <div class="full">
@@ -26,22 +26,6 @@
     <div class="full">
       <label for="description">Description <span class="hint">(used for lines that don't have their own)</span></label>
       <input id="description" name="description" placeholder="Forward primer 200 bp upstream of the start codon">
-    </div>
-    <div>
-      <label for="author">Designed by</label>
-      <input id="author" name="author" required>
-    </div>
-    <div>
-      <label for="location">Box location <span class="hint">(optional, fill in when it arrives)</span></label>
-      <input id="location" name="location" placeholder="Oligo box 3">
-    </div>
-    <div>
-      <label for="mods">Modifications <span class="hint">(optional)</span></label>
-      <input id="mods" name="mods" placeholder="5' phosphate, 3' FAM...">
-    </div>
-    <div>
-      <label for="notes">Notes</label>
-      <input id="notes" name="notes">
     </div>
     <div class="full">
       <label class="check"><input type="checkbox" id="allowSame" name="allowSame"> Add them anyway if the same sequence is already in the collection</label>
@@ -90,7 +74,6 @@
     const $ = id => document.getElementById(id);
     const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
     try {
-      $('author').value = localStorage.getItem('oligoAuthor') || '';
       $('requester').value = localStorage.getItem('orderName') || '';
       $('email').value = localStorage.getItem('orderEmail') || '';
     } catch (e) {}
@@ -132,7 +115,7 @@
       google.script.run
         .withSuccessHandler(rows => {
           if (!rows.length) { $('preview').innerHTML = '<p class="hint">Paste at least one sequence.</p>'; return; }
-          let html = '<table><tr><th>Will be</th><th>Name</th><th>Sequence</th><th>nt</th><th>GC %</th><th>Tm</th></tr>';
+          let html = '<table><tr><th>Name</th><th>Gene / purpose</th><th>Sequence</th><th>nt</th><th>GC %</th><th>Tm</th></tr>';
           rows.forEach(r => {
             if (r.error) { html += '<tr><td colspan="6" class="bad">' + esc(r.error) + '</td></tr>'; return; }
             html += '<tr><td><b>' + esc(r.id) + '</b></td><td>' + esc(r.name) + (r.target || r.purpose ? '<br><span class="hint">' + esc([r.target, r.purpose].filter(x => x).join(' · ')) + '</span>' : '') + '</td><td class="seq">' + esc(r.sequence) +
@@ -152,7 +135,6 @@
       data.order = $('order').checked;
       data.allowSame = $('allowSame').checked;
       try {
-        localStorage.setItem('oligoAuthor', data.author);
         if (data.order) { localStorage.setItem('orderName', data.requester); localStorage.setItem('orderEmail', data.email); }
       } catch (err) {}
       const btn = $('submit');

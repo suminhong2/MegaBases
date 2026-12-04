@@ -6,8 +6,8 @@ const CONFIG = {
   menuName: '🧬 Oligo collection 🧬',
   labName: 'Wontakal',
 
-  // Oligos are numbered prefix + number: oREC1, oREC2... These win over the cells on the
-  // Oligos sheet; leave '' to use the cells instead.
+  // Oligos pasted without a name are named prefix + number: oREC1, oREC2... These win over
+  // the cells on the Oligos sheet; leave '' to use the cells instead.
   oligoPrefix: 'oREC',
   firstOligoNumber: 1,
 
@@ -35,24 +35,20 @@ const CONFIG = {
   lockTimeoutMs: 10000,
 };
 
-// Columns of the Oligos sheet. The script finds columns by these names, so you can add your
-// own columns at the end. Length, GC % and Tm are filled in by the script.
-// After the oligo number, the order follows the lab primer list: name, gene / target, purpose,
-// description, sequence, length. "Format the sheet" moves an older sheet's columns into this order.
+// Columns of the Oligos sheet, as in the lab primer list, plus Order (a link to the order
+// request). The script finds columns by these names. Length is filled in by the script.
 const OLIGO_HEADERS = [
-  'Oligo #', 'Name', 'Gene / target', 'Purpose', 'Description', "Sequence (5'→3')", 'Length',
-  'GC %', 'Tm (°C)', 'Designed by', 'Record date',
-  'Modifications', 'Scale', 'Purification', 'Vendor', 'Box location', 'Concentration (µM)',
-  'Order', 'Notes',
+  'Name', 'Gene / target', 'Purpose', 'Description', "Sequence (5'→3')", 'Length', 'Order',
 ];
 const SEQ = "Sequence (5'→3')";
+// Columns an earlier version of this script made. "Format the sheet" deletes them (it asks first
+// when they hold anything). Columns you added yourself are left alone.
+const OLD_COLUMNS = ['Oligo #', 'GC %', 'Tm (°C)', 'Designed by', 'Record date', 'Modifications', 'Scale',
+                     'Purification', 'Vendor', 'Box location', 'Concentration (µM)', 'Notes'];
 
 ////////////////////////////////////////////////////////////////////////////
 //                                Utilities                               //
 ////////////////////////////////////////////////////////////////////////////
-// Record date is saved with the time (so same-day oligos sort in order), but only the date shows.
-const DATE_FORMAT = 'yyyy-mm-dd';
-
 function getDateIsoFormat() {
   return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
 }
@@ -109,7 +105,7 @@ function readOligos(sheet) {
   const values = sheet.getRange(CONFIG.headerRow + 1, 1, n, col.count).getDisplayValues();
   const out = [];
   values.forEach((r, i) => {
-    if (!r[col['Oligo #'] - 1].trim() && !r[col[SEQ] - 1].trim()) return;
+    if (!r[col['Name'] - 1].trim() && !r[col[SEQ] - 1].trim()) return;
     const v = {};
     OLIGO_HEADERS.forEach(h => { v[h] = r[col[h] - 1]; });
     out.push({ row: CONFIG.headerRow + 1 + i, values: v });
@@ -198,7 +194,7 @@ function findSameSequence(oligos, seq) {
   return oligos.filter(o => {
     const s = cleanSequence(o.values[SEQ]);
     return s && (s === seq || s === rc);
-  }).map(o => ({ id: o.values['Oligo #'], name: o.values['Name'], reverse: cleanSequence(o.values[SEQ]) !== seq }));
+  }).map(o => ({ id: o.values['Name'], name: '', reverse: cleanSequence(o.values[SEQ]) !== seq }));
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -255,20 +251,44 @@ function parseOligoLines(text) {
   }).filter(l => l);
 }
 
+// Names for the pasted lines: the name on the line, or prefix + the next free number.
+// Returns { names, next } where next is the new "next number" to store.
+function nameLines(lines, existing) {
+  const [prefix, start] = getNumbering();
+  const taken = {};
+  existing.forEach(n => { taken[String(n).trim().toUpperCase()] = true; });
+  const re = new RegExp('^' + prefix.replace(/[^A-Za-z0-9]/g, '\\$&') + '(\\d+)$', 'i');
+  let next = start;
+  const names = lines.map(l => {
+    if (l.name) return l.name;
+    while (taken[(prefix + next).toUpperCase()]) next++;
+    const name = prefix + next++;
+    taken[name.toUpperCase()] = true;
+    return name;
+  });
+  // A typed name in the numbered series (e.g. oREC40) moves the next number past it
+  names.forEach(n => { const m = n.match(re); if (m) next = Math.max(next, Number(m[1]) + 1); });
+  return { names: names, next: next };
+}
+
 // Called by the form's Preview: what would be added, and which ones are already in the sheet
 function previewOligos(data) {
   const lines = parseOligoLines(data.lines);
   const oligos = readOligos(getOligos());
-  const [prefix, next] = getNumbering();
-  let n = next;
+  const named = nameLines(lines.filter(l => !l.error), oligos.map(o => o.values['Name']));
+  let k = 0;
   return lines.map(l => {
     const out = { name: l.name, sequence: l.sequence, error: l.error, id: '', length: '', gc: '', tm: '', same: [],
                   target: l.target, purpose: l.purpose, description: l.description };
     if (l.error) return out;
     const stats = sequenceStats(l.sequence);
-    out.id = prefix + (n++);
+    out.id = named.names[k++];
+    out.name = '';
     out.length = stats[0]; out.gc = stats[1]; out.tm = stats[2];
     out.same = findSameSequence(oligos, l.sequence);
+    if (oligos.some(o => o.values['Name'].trim().toUpperCase() === out.id.toUpperCase())) {
+      out.same.push({ id: out.id, name: 'same name already in the sheet' });
+    }
     lines.forEach(o => { if (o !== l && o.sequence && (o.sequence === l.sequence || o.sequence === reverseComplement(l.sequence))) out.same.push({ id: 'another line', name: o.name }); });
     return out;
   });
@@ -280,8 +300,6 @@ function addOligos(data) {
   if (!lines.length) throw new Error('Paste at least one sequence.');
   const bad = lines.filter(l => l.error);
   if (bad.length) throw new Error(bad.map(l => l.error).join('\n'));
-  const author = String(data.author || '').trim();
-  if (!author) throw new Error('Fill in Designed by.');
   const order = data.order === true || data.order === 'on' || data.order === 'true';
   if (order) checkOrderFields(data);
 
@@ -291,42 +309,34 @@ function addOligos(data) {
     if (!data.allowSame) {
       const same = [];
       lines.forEach(l => findSameSequence(oligos, l.sequence).forEach(s =>
-        same.push((l.name || l.sequence.slice(0, 12) + '...') + ' is the same as ' + s.id + (s.name ? ' (' + s.name + ')' : '') +
-                  (s.reverse ? ', reverse complement' : ''))));
+        same.push((l.name || l.sequence.slice(0, 12) + '...') + ' is the same as ' + s.id +
+                  (s.reverse ? ' (reverse complement)' : ''))));
       if (same.length) throw new Error('Already in the collection:\n' + same.join('\n') + '\nTick "Add them anyway" to add them again.');
     }
+    const existing = oligos.map(o => o.values['Name'].trim().toUpperCase());
+    const named = nameLines(lines, existing);
+    const clash = named.names.filter((n, i) => existing.indexOf(n.toUpperCase()) !== -1 ||
+      named.names.findIndex(x => x.toUpperCase() === n.toUpperCase()) !== i);
+    if (clash.length) throw new Error('These names are already used: ' + clash.join(', ') + '. Give each oligo its own name.');
     const col = getColumns(sheet);
-    const [prefix, next] = getNumbering();
-    const ids = oligos.map(o => o.values['Oligo #'].trim().toUpperCase());
-    const now = new Date();
     const first = sheet.getLastRow() + 1;
     const rows = lines.map((l, i) => {
-      const id = prefix + (next + i);
-      if (ids.indexOf(id.toUpperCase()) !== -1) throw new Error(id + ' already exists. Fix the next number (cell ' + CONFIG.nextNumberCell + ').');
-      const stats = sequenceStats(l.sequence);
       const v = {
-        'Oligo #': id, 'Name': l.name, [SEQ]: l.sequence,
-        'Length': stats[0], 'GC %': stats[1], 'Tm (°C)': stats[2],
+        'Name': named.names[i],
         // A value pasted on the line wins over the one typed in the form
         'Gene / target': l.target || String(data.target || '').trim(),
         'Purpose': l.purpose || String(data.purpose || '').trim(),
         'Description': l.description || String(data.description || '').trim(),
-        'Designed by': author, 'Record date': now,
-        'Modifications': String(data.mods || '').trim(),
-        'Scale': order ? String(data.scale || '') : '', 'Purification': order ? String(data.purification || '') : '',
-        'Vendor': order ? String(data.vendor || CONFIG.defaultVendor).trim() : '',
-        'Box location': String(data.location || '').trim(), 'Concentration (µM)': '', 'Order': '',
-        'Notes': String(data.notes || '').trim(),
+        [SEQ]: l.sequence, 'Length': l.sequence.length, 'Order': '',
       };
       const row = new Array(col.count).fill('');
       OLIGO_HEADERS.forEach(h => { row[col[h] - 1] = v[h]; });
-      return { id: id, name: l.name, sequence: l.sequence, length: stats[0], row: first + i, values: row };
+      return { id: named.names[i], name: '', sequence: l.sequence, length: l.sequence.length, row: first + i, values: row };
     });
     const need = first + rows.length - 1 - sheet.getMaxRows();
     if (need > 0) sheet.insertRowsAfter(sheet.getMaxRows(), need);
     sheet.getRange(first, 1, rows.length, col.count).setValues(rows.map(r => r.values));
-    sheet.getRange(first, col['Record date'], rows.length, 1).setNumberFormat(DATE_FORMAT);
-    sheet.getRange(CONFIG.nextNumberCell).setValue(next + rows.length);
+    sheet.getRange(CONFIG.nextNumberCell).setValue(named.next);
     bumpDateAndVersion(sheet);
     return rows;
   });
@@ -346,7 +356,7 @@ function startFindOligo() {
 }
 
 // A sequence query (6+ bases) also matches the reverse complement, e.g. to find a primer
-// that binds the other strand. Anything else matches oligo #, name, gene and purpose.
+// that binds the other strand. Anything else matches name, gene, purpose and description.
 function findOligos(query) {
   const q = String(query || '').trim();
   if (!q) return [];
@@ -366,11 +376,11 @@ function findOligos(query) {
       else if (s && rc.indexOf(s) !== -1) match = 'binds inside it (other strand)';
     }
     if (!match) {
-      const text = [v['Oligo #'], v['Name'], v['Gene / target'], v['Purpose'], v['Description'], v['Notes']].join(' ').toLowerCase();
+      const text = [v['Name'], v['Gene / target'], v['Purpose'], v['Description']].join(' ').toLowerCase();
       if (words.every(w => text.indexOf(w) !== -1)) match = 'name / gene';
     }
-    if (match) found.push({ row: o.row, id: v['Oligo #'], name: v['Name'], sequence: v[SEQ], tm: v['Tm (°C)'],
-                            target: v['Gene / target'], box: v['Box location'], match: match });
+    if (match) found.push({ row: o.row, id: v['Name'], name: v['Purpose'], sequence: v[SEQ],
+                            tm: meltingTemp(cleanSequence(v[SEQ])), target: v['Gene / target'], match: match });
   });
   return found.slice(0, 200);
 }
@@ -433,8 +443,7 @@ function startOrderSelected() {
     for (let i = r.getRow(); i <= r.getLastRow(); i++) if (i > CONFIG.headerRow) rows[i] = true;
   });
   const picked = readOligos(sheet).filter(o => rows[o.row]).map(o => ({
-    row: o.row, id: o.values['Oligo #'], name: o.values['Name'], sequence: cleanSequence(o.values[SEQ]),
-    scale: o.values['Scale'], purification: o.values['Purification'], vendor: o.values['Vendor'],
+    row: o.row, id: o.values['Name'], name: '', sequence: cleanSequence(o.values[SEQ]),
   }));
   if (!picked.length) {
     SpreadsheetApp.getUi().alert('Select one or more oligo rows first.');
@@ -442,7 +451,7 @@ function startOrderSelected() {
   }
   const template = HtmlService.createTemplateFromFile('OrderOligos');
   template.config = JSON.stringify({ oligos: picked, scales: CONFIG.scales, purifications: CONFIG.purifications,
-                                     vendor: picked[0].vendor || CONFIG.defaultVendor });
+                                     vendor: CONFIG.defaultVendor });
   SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(680).setHeight(620),
     'Ask for ' + picked.length + ' oligo' + (picked.length > 1 ? 's' : '') + ' to be ordered');
 }
@@ -452,7 +461,7 @@ function orderSelectedOligos(data) {
   checkOrderFields(data);
   const wanted = (data.rows || []).map(Number);
   const picked = readOligos(getOligos()).filter(o => wanted.indexOf(o.row) !== -1).map(o => ({
-    id: o.values['Oligo #'], name: o.values['Name'], sequence: cleanSequence(o.values[SEQ]),
+    id: o.values['Name'], name: '', sequence: cleanSequence(o.values[SEQ]),
     length: cleanSequence(o.values[SEQ]).length, row: o.row,
   }));
   if (!picked.length) throw new Error('Those oligos are no longer on the sheet.');
@@ -529,9 +538,6 @@ function sendToOrderSheet(oligos, data) {
   const ordersUrl = book.getUrl() + '#gid=' + orders.getSheetId();
   oligos.forEach((o, i) => {
     oligoSheet.getRange(o.row, oc['Order']).setFormula(hyperlinkFormula(ordersUrl, ids[i] + ' requested ' + getDateIsoFormat()));
-    if (scale) oligoSheet.getRange(o.row, oc['Scale']).setValue(scale);
-    if (purification) oligoSheet.getRange(o.row, oc['Purification']).setValue(purification);
-    if (vendor) oligoSheet.getRange(o.row, oc['Vendor']).setValue(vendor);
   });
 
   const mail = emailOrderers(book, orders, oligos, ids, common, scale, purification, String(data.notes || '').trim());
@@ -570,42 +576,39 @@ function emailOrderers(book, orders, oligos, ids, v, scale, purification, notes)
 ////////////////////////////////////////////////////////////////////////////
 //         Fill in Length / GC % / Tm for oligos pasted in by hand         //
 ////////////////////////////////////////////////////////////////////////////
-// Use after pasting your old oligo list into the sheet. Also numbers rows without an Oligo #.
+// Use after pasting your old oligo list into the sheet. Also names rows that have no name.
 function fillInMissing() {
   const sheet = getOligos();
   const result = withLock(() => {
     const col = getColumns(sheet);
     const n = sheet.getLastRow() - CONFIG.headerRow;
     if (n < 1) return { stats: 0, numbered: [], bad: [] };
-    const range = sheet.getRange(CONFIG.headerRow + 1, 1, n, col.count);
-    const values = range.getValues();
-    let [prefix, next] = getNumbering();
-    const numbered = [], bad = [];
+    const values = sheet.getRange(CONFIG.headerRow + 1, 1, n, col.count).getValues();
+    const unnamed = values.map((r, i) => (String(r[col[SEQ] - 1]).trim() && !String(r[col['Name'] - 1]).trim()) ? i : -1)
+      .filter(i => i !== -1);
+    const named = nameLines(unnamed.map(() => ({ name: '' })), values.map(r => String(r[col['Name'] - 1])));
+    unnamed.forEach((i, k) => { values[i][col['Name'] - 1] = named.names[k]; });
+    const bad = [];
     let stats = 0;
     values.forEach((r, i) => {
       const raw = String(r[col[SEQ] - 1]).trim();
       if (!raw) return;
       const seq = cleanSequence(raw);
       if (!seq) { bad.push(CONFIG.headerRow + 1 + i); return; }
-      if (raw !== seq) r[col[SEQ] - 1] = seq;
-      const s = sequenceStats(seq);
-      r[col['Length'] - 1] = s[0]; r[col['GC %'] - 1] = s[1]; r[col['Tm (°C)'] - 1] = s[2];
+      r[col[SEQ] - 1] = seq;
+      r[col['Length'] - 1] = seq.length;
       stats++;
-      if (!String(r[col['Oligo #'] - 1]).trim()) {
-        r[col['Oligo #'] - 1] = prefix + next;
-        numbered.push(prefix + next++);
-      }
     });
     // Only write the columns this changes, so formulas elsewhere (Order links) are kept
-    ['Oligo #', SEQ, 'Length', 'GC %', 'Tm (°C)'].forEach(h => {
+    ['Name', SEQ, 'Length'].forEach(h => {
       sheet.getRange(CONFIG.headerRow + 1, col[h], n, 1).setValues(values.map(r => [r[col[h] - 1]]));
     });
-    if (numbered.length) sheet.getRange(CONFIG.nextNumberCell).setValue(next);
+    if (unnamed.length) sheet.getRange(CONFIG.nextNumberCell).setValue(named.next);
     bumpDateAndVersion(sheet);
-    return { stats: stats, numbered: numbered, bad: bad };
+    return { stats: stats, numbered: unnamed.length ? named.names : [], bad: bad };
   });
-  let msg = 'Updated length, GC % and Tm for ' + result.stats + ' oligos.';
-  if (result.numbered.length) msg += ' Numbered ' + result.numbered.length + ' new ones (' + result.numbered[0] +
+  let msg = 'Updated the length of ' + result.stats + ' oligos.';
+  if (result.numbered.length) msg += ' Named ' + result.numbered.length + ' that had no name (' + result.numbered[0] +
     (result.numbered.length > 1 ? ' to ' + result.numbered[result.numbered.length - 1] : '') + ').';
   if (result.bad.length) msg += ' Rows with something other than a DNA sequence: ' + result.bad.join(', ') + '.';
   SpreadsheetApp.getActive().toast(msg, 'Done', 10);
@@ -623,7 +626,7 @@ function showReverseComplement() {
   const r = sheet.getActiveCell().getRow();
   const seq = cleanSequence(sheet.getRange(r, col[SEQ]).getDisplayValue());
   if (!seq) { ui.alert('That row has no DNA sequence.'); return; }
-  ui.alert(sheet.getRange(r, col['Oligo #']).getDisplayValue() + ' reverse complement (5\'→3\')',
+  ui.alert(sheet.getRange(r, col['Name']).getDisplayValue() + ' reverse complement (5\'→3\')',
            reverseComplement(seq), ui.ButtonSet.OK);
 }
 
@@ -635,44 +638,30 @@ function goToLastLine() {
   SpreadsheetApp.setActiveRange(sheet.getRange(Math.max(1, sheet.getLastRow()), 1));
 }
 
-function sortNewestFirst() { sortByDate(false); }
-function sortOldestFirst() { sortByDate(true); }
-
-function sortByDate(ascending) {
+// Sorts by name, with numbers in order (oREC2 before oREC10)
+function sortByName() {
   const sheet = getOligos();
   const col = getColumns(sheet);
-  const nRows = sheet.getLastRow() - CONFIG.headerRow;
-  if (nRows < 2) return;
+  const n = sheet.getLastRow() - CONFIG.headerRow;
+  if (n < 2) return;
   withLock(() => {
-    stampMissingTimes(sheet.getRange(CONFIG.headerRow + 1, col['Record date'], nRows, 1));
-    sheet.getRange(CONFIG.headerRow + 1, 1, nRows, col.count).sort({ column: col['Record date'], ascending: ascending });
+    // Sort on two temporary helper columns (letters, then the number at the end), then clear them
+    const helper = col.count + 1;
+    const need = helper + 1 - sheet.getMaxColumns();
+    if (need > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), need);
+    const names = sheet.getRange(CONFIG.headerRow + 1, col['Name'], n, 1).getDisplayValues();
+    sheet.getRange(CONFIG.headerRow + 1, helper, n, 2).setValues(names.map(r => {
+      const name = r[0].trim();
+      const m = name.match(/^(.*?)(\d+)$/);
+      return m ? [m[1].toLowerCase() || ' ', Number(m[2])] : [name.toLowerCase() || '~', 0];
+    }));
+    sheet.getRange(CONFIG.headerRow + 1, 1, n, helper + 1)
+      .sort([{ column: helper, ascending: true }, { column: helper + 1, ascending: true }]);
+    sheet.getRange(CONFIG.headerRow + 1, helper, n, 2).clearContent();
   });
   sheet.activate();
   sheet.setActiveRange(sheet.getRange(CONFIG.headerRow + 1, 1));
-  SpreadsheetApp.getActive().toast(ascending ? 'Oldest first' : 'Newest first');
-}
-
-// Rows pasted in with only a date (time 00:00) would tie with each other when sorting.
-// Gives them hidden seconds in their current row order (top = added first), once.
-function stampMissingTimes(dateRange) {
-  const values = dateRange.getValues();
-  const seen = {};
-  let changed = false;
-  const out = values.map(([v]) => {
-    let d = v;
-    if (typeof v === 'string') {
-      const m = v.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-      if (!m) return [v];
-      d = new Date(+m[1], +m[2] - 1, +m[3]);
-    }
-    if (!(d instanceof Date) || isNaN(d)) return [v];
-    if (d.getHours() || d.getMinutes() || d.getSeconds()) return [v];
-    const day = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
-    const k = seen[day] = (seen[day] || 0) + 1;
-    changed = true;
-    return [new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, k)];
-  });
-  if (changed) dateRange.setValues(out).setNumberFormat(DATE_FORMAT);
+  SpreadsheetApp.getActive().toast('Sorted by name');
 }
 
 // Menu "Turn on weekly backups" (or run setupWeeklyBackupTrigger once from the editor).
@@ -722,11 +711,9 @@ const THEME = {
   grid: '#dde6e8',
 };
 const COLUMN_WIDTHS = {
-  'Oligo #': 85, 'Name': 150, 'Gene / target': 130, 'Purpose': 200, 'Description': 260, [SEQ]: 330, 'Length': 60,
-  'GC %': 60, 'Tm (°C)': 65, 'Designed by': 120, 'Record date': 90, 'Modifications': 130, 'Scale': 85,
-  'Purification': 120, 'Vendor': 80, 'Box location': 110, 'Concentration (µM)': 95, 'Order': 170, 'Notes': 260,
+  'Name': 150, 'Gene / target': 130, 'Purpose': 200, 'Description': 280, [SEQ]: 340, 'Length': 65, 'Order': 170,
 };
-const LEFT_ALIGNED = ['Name', 'Gene / target', 'Purpose', 'Description', SEQ, 'Designed by', 'Modifications', 'Notes'];
+const LEFT_ALIGNED = ['Name', 'Gene / target', 'Purpose', 'Description', SEQ];
 
 function setupOligoSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -745,10 +732,41 @@ function setupOligoSheet() {
 // Adds missing columns (e.g. Description, new in this version) and moves the columns into the
 // OLIGO_HEADERS order. Whole columns move, so every oligo keeps its own values and links.
 // Your own extra columns end up after the standard ones.
+// Old columns that still hold something: [column name]
+function oldColumnsInUse(s) {
+  const header = CONFIG.headerRow;
+  const n = s.getLastRow() - header;
+  if (n < 1) return [];
+  const headers = s.getRange(header, 1, 1, Math.max(s.getLastColumn(), 1)).getDisplayValues()[0].map(h => h.trim());
+  return OLD_COLUMNS.filter(h => headers.indexOf(h) !== -1 &&
+    s.getRange(header + 1, headers.indexOf(h) + 1, n, 1).getDisplayValues().some(r => r[0].trim()));
+}
+
 function arrangeColumns(s) {
   const header = CONFIG.headerRow;
   const read = () => s.getRange(header, 1, 1, Math.max(s.getLastColumn(), 1)).getDisplayValues()[0].map(h => h.trim());
   let headers = read();
+  // Columns of the earlier version: an oligo with no name keeps its old oligo # as its name,
+  // then the old columns are deleted (formatSheet asks first when they hold anything)
+  const old = OLD_COLUMNS.map(h => ({ h: h, c: headers.indexOf(h) + 1 })).filter(x => x.c > 0);
+  if (old.length) {
+    const n = s.getLastRow() - header;
+    const cName = headers.indexOf('Name') + 1, cId = headers.indexOf('Oligo #') + 1;
+    if (cName && cId && n > 0) {
+      const names = s.getRange(header + 1, cName, n, 1).getValues();
+      const ids = s.getRange(header + 1, cId, n, 1).getDisplayValues();
+      s.getRange(header + 1, cName, n, 1).setValues(names.map((r, i) => [String(r[0]).trim() ? r[0] : ids[i][0]]));
+    }
+    if (s.getFilter()) s.getFilter().remove();
+    s.setFrozenColumns(0);
+    // Deleting columns also shifts the prefix / next number cells above the table: keep those in place
+    const top = s.getRange(1, 1, header - 1, s.getMaxColumns());
+    const topValues = top.getValues();
+    old.map(x => x.c).sort((a, b) => b - a).forEach(c => s.deleteColumn(c));
+    const width = s.getMaxColumns();
+    s.getRange(1, 1, header - 1, width).clearContent().setValues(topValues.map(r => r.slice(0, width)));
+    headers = read();
+  }
   let last = headers.length;
   while (last > 0 && !headers[last - 1]) last--;
   const missing = OLIGO_HEADERS.filter(h => headers.indexOf(h) === -1);
@@ -780,6 +798,18 @@ function formatSheet() {
   // Put back any missing column names (keeps extra columns you added at the end)
   const current = s.getRange(header, 1, 1, OLIGO_HEADERS.length).getDisplayValues()[0];
   if (current.every(h => !h.trim())) s.getRange(header, 1, 1, OLIGO_HEADERS.length).setValues([OLIGO_HEADERS]);
+  const used = oldColumnsInUse(s);
+  if (used.length) {
+    const ui = SpreadsheetApp.getUi();
+    const ok = ui.alert('Delete the old columns?',
+      'These columns will be deleted with everything in them: ' + used.join(', ') +
+      '.\n\nOligos without a name get their Oligo # as their name. To keep a copy first, choose No, ' +
+      'run "Create a backup now", then "Format the sheet" again.', ui.ButtonSet.YES_NO);
+    if (ok !== ui.Button.YES) {
+      SpreadsheetApp.getActive().toast('Nothing was changed.');
+      return;
+    }
+  }
   withLock(() => arrangeColumns(s));
   const nCols = Math.max(s.getLastColumn(), OLIGO_HEADERS.length);
   const col = getColumns(s);
@@ -806,21 +836,15 @@ function formatSheet() {
   body.setHorizontalAlignment('center')
     .setBorder(null, null, true, null, null, true, THEME.grid, SpreadsheetApp.BorderStyle.SOLID);
   LEFT_ALIGNED.forEach(h => s.getRange(header + 1, col[h], rows, 1).setHorizontalAlignment('left'));
-  s.getRange(header + 1, col['Oligo #'], rows, 1).setFontWeight('bold');
+  s.getRange(header + 1, col['Name'], rows, 1).setFontWeight('bold');
   // Sequences in a fixed-width font, so they line up and are easy to read
   s.getRange(header + 1, col[SEQ], rows, 1).setFontFamily('Roboto Mono');
-  s.getRange(header + 1, col['Record date'], rows, 1).setNumberFormat(DATE_FORMAT);
-  s.getRange(header + 1, col['GC %'], rows, 1).setNumberFormat('0.0');
-  s.getRange(header + 1, col['Tm (°C)'], rows, 1).setNumberFormat('0.0');
-  s.getRange(header + 1, col['Scale'], rows, 1)
-    .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.scales, true).setAllowInvalid(true).build());
-  s.getRange(header + 1, col['Purification'], rows, 1)
-    .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.purifications, true).setAllowInvalid(true).build());
+  table.clearDataValidations();
   const filter = s.getFilter();
   if (filter && filter.getRange().getLastColumn() < nCols) filter.remove();
   if (!s.getFilter()) table.createFilter();
   s.setFrozenRows(header);
-  s.setFrozenColumns(2);
+  s.setFrozenColumns(1);
   OLIGO_HEADERS.forEach(h => s.setColumnWidth(col[h], COLUMN_WIDTHS[h] || 120));
 }
 
@@ -835,10 +859,9 @@ function onOpen() {
     .addItem('Reverse complement of the selected oligo', 'showReverseComplement')
     .addSeparator()
     .addItem('Go to the last line', 'goToLastLine')
-    .addItem('Sort newest first', 'sortNewestFirst')
-    .addItem('Sort oldest first', 'sortOldestFirst')
+    .addItem('Sort by name', 'sortByName')
     .addSeparator()
-    .addItem('Fill in length, GC % and Tm (after pasting oligos in)', 'fillInMissing')
+    .addItem('Fill in length and names (after pasting oligos in)', 'fillInMissing')
     .addItem('Create a backup now', 'createBackupFromMenu')
     .addItem('Turn on weekly backups', 'setupWeeklyBackupFromMenu')
     .addItem('Set up a blank oligo sheet', 'setupOligoSheet')

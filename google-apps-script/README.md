@@ -61,12 +61,13 @@ name, backup (now and weekly), format.
 4. Reload and run **🧬 Oligo collection 🧬 → Set up a blank oligo sheet**, then
    **Turn on weekly backups**.
 
-Columns follow the lab primer list: Oligo #, Name, Gene / target, Purpose, Description, Sequence,
-Length, then GC %, Tm and the rest. Updating from an earlier version: paste the new `Code.gs` and
-`AddOligos`, reload, and run **Format the sheet** once. It adds the Description column and moves
-whole columns into this order, so every oligo keeps its values.
+Columns: Name, Gene / target, Purpose, Description, Sequence, Length, Order. Updating from an
+earlier version: paste the new `Code.gs`, `AddOligos` and `FindOligo`, reload, and run
+**Format the sheet** once. It asks before deleting the old columns (Oligo #, GC %, Tm, Designed by,
+Record date, Modifications, Scale, Purification, Vendor, Box location, Concentration, Notes); an
+oligo without a name keeps its old Oligo # as its name. Columns you added yourself are kept.
 5. To bring in an old list, paste it under the column names and run
-   **Fill in length, GC % and Tm (after pasting oligos in)**.
+   **Fill in length and names (after pasting oligos in)**.
 
 Menu: add oligos (paste many, preview, optional order), find an oligo (name, gene or sequence on
 either strand), order the selected oligos, reverse complement, sort, backup, format.
