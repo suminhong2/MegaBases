@@ -10,7 +10,7 @@
       <label for="strain_number">Strain number</label>
       <div class="inline">
         <input id="strain_number" name="strain_number" placeholder="CB1370">
-        <button type="button" id="lookup" onclick="lookupCgc()">Look up on CGC</button>
+        <button type="button" id="lookup" onclick="lookupStrain()">Look up on CGC / WormBase</button>
       </div>
       <div class="hint" id="lookupStatus"></div>
     </div>
@@ -176,37 +176,50 @@
       $('strain_number').value = $('prefix').value + $('prefix_number').value;
     });
 
-    // ----- CGC lookup -----
-    // Fills the form from the CGC strain page. Only overwrites fields the CGC knows about.
-    function lookupCgc() {
+    // ----- CGC / WormBase lookup -----
+    // Fills the form from the CGC strain page, plus allele details from WormBase data.
+    // Only overwrites fields the lookup knows about.
+    function lookupStrain() {
       const name = $('strain_number').value.trim();
       const status = $('lookupStatus');
       const btn = $('lookup');
       if (!name) { status.textContent = 'Type a strain number first.'; return; }
       btn.disabled = true;
-      status.textContent = 'Searching the CGC...';
+      status.textContent = 'Searching the CGC and WormBase...';
       google.script.run
-        .withSuccessHandler(strain => {
+        .withSuccessHandler(res => {
           btn.disabled = false;
-          if (!strain) {
-            status.textContent = name + ' was not found on the CGC. If it comes from another lab, choose "Other lab".';
+          if (!res) {
+            status.textContent = name + ' was not found on the CGC or WormBase. If it comes from another lab, choose "Other lab".';
             return;
           }
-          $('strain_number').value = strain.name;
+          $('strain_number').value = res.name;
+          const strain = res.cgc;
+          if (!strain) {
+            // In WormBase but not at the CGC: WormBase's genotype can't be read automatically
+            status.innerHTML = '';
+            status.append(res.name + ' is not at the CGC but is in WormBase. Copy its genotype from ');
+            const a = document.createElement('a');
+            a.href = res.wormbaseUrl; a.target = '_blank'; a.textContent = 'its WormBase page';
+            status.append(a, '.');
+            return;
+          }
           $('source').value = 'CGC';
           onSourceChange();
           $('geno').value = strain.genotype;
           $('comments').value = strain.description +
-            (strain.mutagen ? ' Mutagen: ' + strain.mutagen + '.' : '') + ' ' + strain.url;
+            (strain.mutagen ? ' Mutagen: ' + strain.mutagen + '.' : '') + ' ' + strain.url +
+            (res.alleleSummary ? '\nAlleles (WormBase): ' + res.alleleSummary.split('\n').join('; ') : '');
           $('author').value = strain.madeBy + (strain.lab ? '; ' + strain.lab + ' lab' : '') + ' / CGC';
           $('availability').value = 'CGC';
-          status.textContent = 'Filled in from the CGC. Add background and location, then submit.';
+          status.textContent = 'Filled in from the CGC' + (res.alleles.length ? ' and WormBase' : '') +
+            '. Add background and location, then submit.';
         })
         .withFailureHandler(err => {
           btn.disabled = false;
           status.textContent = 'Lookup failed: ' + (err.message || err);
         })
-        .lookupCgcStrain(name);
+        .lookupStrain(name);
     }
 
     // ----- Submit -----
