@@ -15,16 +15,16 @@ const CONFIG = {
 
   // Your other MegaBases sheets. Paste each one's whole address from the browser bar.
   // Strain orders check the strain collection, oligo orders the oligo collection.
-  // Plasmid is left blank for now.
   strainSheetUrl: 'PASTE_YOUR_STRAIN_SHEET_URL_HERE',
-  plasmidSheetUrl: '',            // not built yet
+  plasmidSheetUrl: '',            // optional: the plasmid collection's address
   oligoSheetUrl: 'PASTE_YOUR_OLIGO_SHEET_URL_HERE',
   oligoVendor: 'IDT',
 };
 
-// What kind of order. Plasmid is switched off in the form until that sheet exists.
+// What kind of order. Plasmid orders are usually sent from the plasmid collection
+// (menu: Order a plasmid); here they use the same fields as supplies.
 const ORDER_TYPES = ['Strain', 'Plasmid', 'Oligo', 'Supplies / other'];
-const TYPES_READY = ['Strain', 'Oligo', 'Supplies / other'];
+const TYPES_READY = ['Strain', 'Plasmid', 'Oligo', 'Supplies / other'];
 
 // Columns of the Orders tab, in order. The script finds columns by these names.
 const COLS = [
@@ -347,15 +347,17 @@ function checkOligo(sequence) {
     const book = /^https?:/.test(url) ? SpreadsheetApp.openByUrl(url) : SpreadsheetApp.openById(url);
     const sheet = book.getSheetByName('Oligos');
     const values = sheet.getRange(1, 1, sheet.getLastRow(), Math.max(sheet.getLastColumn(), 1)).getDisplayValues();
-    const h = values.findIndex(r => r[0].trim() === 'Oligo #');
-    if (h === -1) throw new Error('no "Oligo #" column');
+    // Column names row: the one with a Name (or Oligo #) column and a Sequence column
+    const h = values.findIndex(r => r.some(c => /^(Name|Oligo #)$/.test(c.trim())) && r.some(c => /^Sequence/.test(c.trim())));
+    if (h === -1) throw new Error('no "Name" and "Sequence" columns');
     const col = name => values[h].findIndex(c => c.trim().indexOf(name) === 0);
     const cSeq = col('Sequence'), cName = col('Name'), cBox = col('Box location');
+    const cId = col('Oligo #') !== -1 ? col('Oligo #') : cName;
     const rc = reverseComplement(seq);
     values.slice(h + 1).forEach(r => {
       const s = cleanSequence(r[cSeq]);
       if (s && (s === seq || s === rc)) {
-        out.found.push({ id: r[0].trim(), name: cName === -1 ? '' : r[cName], box: cBox === -1 ? '' : r[cBox], reverse: s !== seq });
+        out.found.push({ id: r[cId].trim(), name: cName === -1 || cName === cId ? '' : r[cName], box: cBox === -1 ? '' : r[cBox], reverse: s !== seq });
       }
     });
   } catch (e) {

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <form id="form" class="grid" onsubmit="submitForm(event)">
+    <div>
+      <label for="name">Name <span class="hint">(next free number filled in; type any name)</span></label>
+      <input id="name" name="name" required>
+    </div>
+    <div>
+      <label for="author">Created by</label>
+      <input id="author" name="author" placeholder="your name" required>
+    </div>
+    <div>
+      <label for="backbone">Backbone</label>
+      <input id="backbone" name="backbone" placeholder="pPD95.75">
+    </div>
+    <div>
+      <label for="resistance">Abx resistance</label>
+      <input id="resistance" name="resistance" list="resistances" placeholder="Ampicillin">
+      <datalist id="resistances"></datalist>
+    </div>
+    <div class="full">
+      <label for="box">Frozen box</label>
+      <input id="box" name="box" placeholder="Plasmid box 2, A5">
+    </div>
+    <div class="full">
+      <label for="description">Description <span class="hint">(insert, where it came from, e.g. "Addgene #19359")</span></label>
+      <textarea id="description" name="description" placeholder="unc-3 promoter driving GFP, for neuron labelling"></textarea>
+    </div>
+
+    <div class="full panel files">
+      <label>Plasmid file <span class="hint">(map: SnapGene .dna, GenBank .gb, FASTA...)</span></label>
+      <input id="plasmidFileUrl" placeholder="Paste a Google Drive link, or choose a file below">
+      <input id="plasmidFileUploads" type="file" multiple>
+    </div>
+    <div class="full panel files">
+      <label>Seq file <span class="hint">(.ab1, .seq, or a link to the results; you can also add these later)</span></label>
+      <input id="seqFileUrl" placeholder="Paste a Google Drive link, or choose files below">
+      <input id="seqFileUploads" type="file" multiple>
+    </div>
+
+    <div class="full buttons">
+      <button type="button" onclick="google.script.host.close()">Cancel</button>
+      <button type="submit" class="primary" id="submit">Add plasmid</button>
+    </div>
+    <div class="full" id="error"></div>
+  </form>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const config = <?!= config ?>;
+    $('name').value = config.next;
+    config.resistances.forEach(r => { const o = document.createElement('option'); o.value = r; $('resistances').appendChild(o); });
+    try { $('author').value = localStorage.getItem('plasmidAuthor') || ''; } catch (e) {}
+
+    // Reads the chosen files so they can be sent to Drive: [{ name, mimeType, data (base64) }]
+    const MAX_MB = 20;
+    function readFiles(input) {
+      return Promise.all(Array.from(input.files).map(f => new Promise((resolve, reject) => {
+        if (f.size > MAX_MB * 1024 * 1024) {
+          reject(new Error(f.name + ' is over ' + MAX_MB + ' MB. Put it in Drive yourself and paste the link instead.'));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => resolve({ name: f.name, mimeType: f.type, data: String(reader.result).split(',')[1] || '' });
+        reader.onerror = () => reject(new Error('Could not read ' + f.name));
+        reader.readAsDataURL(f);
+      })));
+    }
+
+    async function submitForm(e) {
+      e.preventDefault();
+      const btn = $('submit');
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+      $('error').textContent = '';
+      try {
+        const data = Object.fromEntries(new FormData($('form')).entries());
+        data.plasmidFileUrl = $('plasmidFileUrl').value;
+        data.seqFileUrl = $('seqFileUrl').value;
+        data.plasmidFileUploads = await readFiles($('plasmidFileUploads'));
+        data.seqFileUploads = await readFiles($('seqFileUploads'));
+        try { localStorage.setItem('plasmidAuthor', data.author); } catch (err) {}
+        if (data.plasmidFileUploads.length || data.seqFileUploads.length) btn.textContent = 'Uploading to Drive...';
+        google.script.run
+          .withSuccessHandler(() => google.script.host.close())
+          .withFailureHandler(fail)
+          .addPlasmid(data);
+      } catch (err) {
+        fail(err);
+      }
+    }
+
+    function fail(err) {
+      const btn = $('submit');
+      btn.disabled = false;
+      btn.textContent = 'Add plasmid';
+      $('error').textContent = err.message || err;
+    }
+  </script>
+</body>
+</html>

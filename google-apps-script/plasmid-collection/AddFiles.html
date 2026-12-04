@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <form id="form" class="grid" onsubmit="submitForm(event)">
+    <div class="full hint" id="intro"></div>
+    <div class="full panel files">
+      <label>Plasmid file <span class="hint">(map: SnapGene .dna, GenBank .gb, FASTA...)</span></label>
+      <input id="plasmidFileUrl" placeholder="Paste a Google Drive link, or choose a file below">
+      <input id="plasmidFileUploads" type="file" multiple>
+    </div>
+    <div class="full panel files">
+      <label>Seq file <span class="hint">(.ab1, .seq, or a link to the results)</span></label>
+      <input id="seqFileUrl" placeholder="Paste a Google Drive link, or choose files below">
+      <input id="seqFileUploads" type="file" multiple>
+    </div>
+    <div class="full hint">New files are added next to the ones already there; nothing is replaced.</div>
+    <div class="full buttons">
+      <button type="button" onclick="google.script.host.close()">Cancel</button>
+      <button type="submit" class="primary" id="submit">Add files</button>
+    </div>
+    <div class="full" id="error"></div>
+  </form>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const config = <?!= config ?>;
+    $('intro').textContent = 'Files are saved in Drive and linked on the ' + config.id + ' row.';
+
+    const MAX_MB = 20;
+    function readFiles(input) {
+      return Promise.all(Array.from(input.files).map(f => new Promise((resolve, reject) => {
+        if (f.size > MAX_MB * 1024 * 1024) {
+          reject(new Error(f.name + ' is over ' + MAX_MB + ' MB. Put it in Drive yourself and paste the link instead.'));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => resolve({ name: f.name, mimeType: f.type, data: String(reader.result).split(',')[1] || '' });
+        reader.onerror = () => reject(new Error('Could not read ' + f.name));
+        reader.readAsDataURL(f);
+      })));
+    }
+
+    async function submitForm(e) {
+      e.preventDefault();
+      const btn = $('submit');
+      btn.disabled = true;
+      btn.textContent = 'Uploading...';
+      $('error').textContent = '';
+      try {
+        const data = {
+          row: config.row, id: config.id,
+          plasmidFileUrl: $('plasmidFileUrl').value, seqFileUrl: $('seqFileUrl').value,
+          plasmidFileUploads: await readFiles($('plasmidFileUploads')),
+          seqFileUploads: await readFiles($('seqFileUploads')),
+        };
+        google.script.run
+          .withSuccessHandler(() => google.script.host.close())
+          .withFailureHandler(fail)
+          .addFiles(data);
+      } catch (err) {
+        fail(err);
+      }
+    }
+
+    function fail(err) {
+      $('submit').disabled = false;
+      $('submit').textContent = 'Add files';
+      $('error').textContent = err.message || err;
+    }
+  </script>
+</body>
+</html>
